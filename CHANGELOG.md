@@ -6,6 +6,11 @@ validation details for 4.5 and 4.6 are in [docs/](docs/).
 Dates reflect the first appearance of each version in this repository's Git history.
 Older entries remain undated where that history does not establish a date.
 
+## 4.7.1 — 2026-12-27
+
+- Fix: a pet on the threat list had the name of its owner, so that player seemed to be on the
+  list twice. It now shows as "Wolf (Hunter)".
+
 ## 4.7.0 — 2026-12-27
 
 ### Added

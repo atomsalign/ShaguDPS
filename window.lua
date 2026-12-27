@@ -1099,7 +1099,10 @@ local function GetData(unitdata, values)
   local unit = pet and unitClasses[values.name] or values.name
 
   -- merge pet/owner strings if option is set
-  if config.merge_pets == 0 then
+  if pet and unitdata._perc then
+    -- a pet has its own threat, so it keeps its name there, merged or not
+    values.name = string.gsub(values.name, "%s%(.-%)$", "") .. " (" .. unit .. ")"
+  elseif config.merge_pets == 0 then
     -- "Wolf (Hunter)" becomes "Hunter - Wolf"
     local petname = pet and string.gsub(values.name, "%s%(.-%)$", "") or nil
     values.name = pet and unit .. " - " .. petname or unit
