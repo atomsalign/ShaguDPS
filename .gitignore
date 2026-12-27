@@ -1,0 +1,16 @@
+# OS metadata
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Editor settings and backup files
+.vscode/
+.idea/
+*.bak
+*.swp
+*.orig
+*.rej
+
+# Local release packages
+/*.zip
+/outputs/

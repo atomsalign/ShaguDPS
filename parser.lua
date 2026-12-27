@@ -3,7 +3,6 @@ local parser = ShaguDPS.parser
 
 local data = ShaguDPS.data
 local config = ShaguDPS.config
-local round = ShaguDPS.round
 
 -- populate all valid player units
 local validUnits = { ["player"] = true }
@@ -40,9 +39,35 @@ local function UnitByName(name)
   end
 end
 
--- trim leading and trailing spaces
+-- trim leading and trailing spaces; names repeat on every hit, so remember
+-- the results instead of building new strings each time
+local trim_cache, trim_count = {}, 0
 local function trim(str)
-  return gsub(str, "^%s*(.-)%s*$", "%1")
+  local clean = trim_cache[str]
+  if not clean then
+    clean = gsub(str, "^%s*(.-)%s*$", "%1")
+    if trim_count > 1000 then trim_cache, trim_count = {}, 0 end
+    trim_cache[str] = clean
+    trim_count = trim_count + 1
+  end
+  return clean
+end
+
+-- Cache labels per pet and spell; repeated hits only perform table lookups.
+local pet_actions = {}
+local function PetAction(source, action)
+  local pet = pet_actions[source]
+  if not pet then
+    pet = { prefix = "Pet: " .. gsub(source, "%s%(.-%)$", "") .. " - ", spells = {} }
+    pet_actions[source] = pet
+  end
+  action = action or UNKNOWN or "Unknown"
+  local label = pet.spells[action]
+  if not label then
+    label = pet.prefix .. action
+    pet.spells[action] = label
+  end
+  return label
 end
 
 local function combat()
@@ -70,6 +95,69 @@ local function combat()
 end
 
 local start_next_segment = nil
+
+-- fight timer: the time a fight lasted, shared by everyone in it. Used for the
+-- "Fight Duration" time mode instead of each unit's own active time.
+local fight = { active = nil, start = 0, last = 0, current = 0, total = 0 }
+parser.fight = fight
+
+local function RefreshWindows()
+  for _, callback in pairs(parser.callbacks.refresh) do callback() end
+end
+
+local function FightStart(now)
+  fight.active = true
+  fight.start = fight.pending or now
+  fight.last = now
+  fight.hit = fight.pending
+  fight.pending = nil
+  fight.current = 0
+  if parser.OnFightStart then parser.OnFightStart() end
+end
+
+-- Every blow between the group and an enemy. The first one starts the fight's
+-- clock and the last one stops it, so heals and the wait for everyone to leave
+-- combat don't count.
+parser.Engage = function(self)
+  local now = GetTime()
+  if not fight.active then
+    fight.pending = fight.pending or now
+    return
+  end
+  if not fight.hit then fight.start = now end
+  fight.hit = now
+end
+
+local function FightStop(now)
+  if not fight.active then return end
+  local duration = math.max(0, (fight.hit or now) - fight.start)
+  fight.active = nil
+  fight.current = duration
+  fight.total = fight.total + duration
+  if parser.OnFightEnd then parser.OnFightEnd(duration) end
+  -- The final duration can change after the last damage event.
+  if config.time_mode == 1 then RefreshWindows() end
+end
+
+-- duration of a segment (0: overall, 1: current) in seconds, never below 1
+parser.GetFightTime = function(self, segment)
+  local running = fight.active and (GetTime() - fight.start) or 0
+  local time
+  if segment == 0 then
+    time = fight.total + running
+  else
+    time = fight.active and running or fight.current
+  end
+  return math.max(1, time)
+end
+
+parser.ResetFight = function(self, overall)
+  fight.active = nil
+  fight.pending = nil
+  fight.current = 0
+  if overall then fight.total = 0 end
+end
+
 parser.combat = CreateFrame("Frame", "ShaguDPSCombatState", UIParent)
 parser.combat:RegisterEvent("PLAYER_REGEN_DISABLED")
 parser.combat:RegisterEvent("PLAYER_REGEN_ENABLED")
@@ -82,7 +170,17 @@ parser.combat.UpdateState = function(self)
 
     if state == "NO_COMBAT" then
       start_next_segment = true
+      FightStop(GetTime())
     end
+  elseif state == "NO_COMBAT" and fight.active and fight.last + 5 < GetTime() then
+    -- data that came in while nobody was in combat (a heal or a dot after the
+    -- fight): close that short segment at its last event
+    FightStop(fight.last)
+  end
+
+  -- a blow that no fight followed
+  if state == "NO_COMBAT" and fight.pending and fight.pending + 5 < GetTime() then
+    fight.pending = nil
   end
 end
 
@@ -95,6 +193,9 @@ end)
 parser.combat:SetScript("OnUpdate", function()
   if ( this.tick or 1) > GetTime() then return else this.tick = GetTime() + 1 end
   this:UpdateState()
+
+  -- keep "fight duration" windows ticking while a fight runs
+  if fight.active and config.time_mode == 1 then RefreshWindows() end
 end)
 
 parser.ScanName = function(self, name)
@@ -146,7 +247,213 @@ parser.ScanName = function(self, name)
   end
 end
 
-parser.AddData = function(self, source, action, target, value, school, datatype)
+-- Modes that can be turned off, by their setting, and the data they record.
+-- They share segment boundaries with damage and healing, without timelines.
+local views = {
+  view_dispels = { "dispels_done", "dispels_received" },
+  view_taken = { "taken" },
+  view_targets = { "targets" },
+  view_interrupts = { "interrupts" },
+}
+parser.views = views
+
+for _, keys in pairs(views) do
+  for _, key in ipairs(keys) do data[key] = { [0] = {}, [1] = {} } end
+end
+
+-- Damage taken before the group's first hit. It doesn't start a segment, or a
+-- fall and the last ticks after a fight would replace the finished one.
+local early, early_time = nil, 0
+
+local function PrepareSegment(grouped)
+  if start_next_segment and grouped then
+    data.damage[1], data.heal[1] = {}, {}
+    for _, keys in pairs(views) do
+      for _, key in ipairs(keys) do data[key][1] = {} end
+    end
+    if early and early_time + 5 > GetTime() then data.taken[1] = early end
+    early = nil
+    start_next_segment = nil
+    FightStart(GetTime())
+  end
+end
+
+-- a dispel or an interrupt, with the removed aura or interrupted spell
+local function Count(view, name, other, aura, ability)
+  for segment = 0, 1 do
+    local entry = view[segment][name]
+    if not entry then
+      entry = { _sum = 0, _ctime = 1, _auras = {}, _players = {}, _abilities = {} }
+      view[segment][name] = entry
+    end
+    entry._abilities = entry._abilities or {}
+    local spell = ability or "Unknown ability"
+    entry._abilities[spell] = (entry._abilities[spell] or 0) + 1
+    entry._sum = entry._sum + 1
+    entry._auras[aura] = (entry._auras[aura] or 0) + 1
+    entry._players[other] = (entry._players[other] or 0) + 1
+  end
+end
+
+local function Counted()
+  if not fight.active then FightStart(GetTime()) end
+  fight.last = GetTime()
+  RefreshWindows()
+end
+
+parser.AddDispel = function(self, source, target, aura, ability)
+  if type(source) ~= "string" or type(target) ~= "string" or type(aura) ~= "string" then return end
+  local done = self:ScanName(source) == "PLAYER"
+  local received = self:ScanName(target) == "PLAYER"
+  if not done and not received then return end
+  PrepareSegment(true)
+  if done then Count(data.dispels_done, source, target, aura, ability) end
+  if received then Count(data.dispels_received, target, source, aura, ability) end
+  Counted()
+end
+
+-- An interrupt by a pet (Spell Lock) counts for its owner.
+parser.AddInterrupt = function(self, source, guid, target, spell, ability)
+  if type(source) ~= "string" or type(target) ~= "string" or type(spell) ~= "string" then return end
+  local name = source
+  if self:ScanName(name) ~= "PLAYER" then
+    local owner = guid and UnitOwnerGUID and UnitOwnerGUID(guid)
+    name = owner and UnitName(owner)
+    if self:ScanName(name) ~= "PLAYER" then return end
+    ability = PetAction(source, ability)
+  end
+  PrepareSegment(true)
+  Count(data.interrupts, name, target, spell, ability)
+  Counted()
+end
+
+-- Listen for dispels and interrupts independently of the selected damage
+-- parser; never count failed casts.
+local dispels = CreateFrame("Frame")
+ShaguDPS.dispels = dispels
+dispels.available = CombatLogGetCurrentEventInfo and true or nil
+dispels:SetScript("OnEvent", function()
+  if event ~= "COMBAT_LOG_EVENT_UNFILTERED" or arg3 then return end
+  if arg2 ~= "SPELL_DISPEL" and arg2 ~= "SPELL_INTERRUPT" then return end
+
+  local ability = type(arg12) == "number" and arg12 > 0 and type(arg13) == "string" and arg13 or nil
+  if arg2 == "SPELL_DISPEL" and config.view_dispels == 1 then
+    parser:AddDispel(arg5, arg9, arg16 or (arg15 and ("Aura #" .. arg15)), ability)
+  elseif arg2 == "SPELL_INTERRUPT" and config.view_interrupts == 1 then
+    parser:AddInterrupt(arg5, arg4, arg9, arg16 or (arg15 and ("Spell #" .. arg15)), ability)
+  end
+end)
+
+-- can the current clients and data source feed this mode?
+parser.CanRecord = function(self, setting)
+  if setting == "view_dispels" or setting == "view_interrupts" then return dispels.available end
+  return self.active_source == "classicapi" or nil
+end
+
+parser.ClearView = function(self, setting)
+  for _, key in ipairs(views[setting]) do data[key] = { [0] = {}, [1] = {} } end
+  if setting == "view_taken" then early = nil end
+end
+
+-- stop listening for the modes that are off, and free what they recorded
+parser.UpdateViews = function(self)
+  for setting in pairs(views) do
+    if config[setting] ~= 1 then self:ClearView(setting) end
+  end
+  if not dispels.available then return end
+  if config.view_dispels == 1 or config.view_interrupts == 1 then
+    dispels:RegisterEvent("COMBAT_LOG_EVENT_UNFILTERED")
+  else
+    dispels:UnregisterEvent("COMBAT_LOG_EVENT_UNFILTERED")
+  end
+end
+parser:UpdateViews()
+
+local power_overwhelming = GetSpellInfo and GetSpellInfo(51714)
+  or SpellInfo and SpellInfo(51714) or "Power Overwhelming"
+
+-- active time: gaps of more than five seconds between hits don't count
+local function CountTime(entry)
+  local now = GetTime()
+  local tick = entry._tick or now
+  entry._ctime = (entry._ctime or 1) + (tick + 5 < now and 5 or now - tick)
+  entry._tick = now
+end
+
+local function CountDamage(segment, name, detail, value)
+  local entry = segment[name]
+  if not entry then
+    entry = { _sum = 0, _ctime = 1 }
+    segment[name] = entry
+  end
+  entry._sum = entry._sum + value
+  entry[detail] = (entry[detail] or 0) + value
+  CountTime(entry)
+end
+
+-- "Ragnaros: Wrath of Ragnaros", built once for each pair
+local taken_labels, taken_count = {}, 0
+local function TakenLabel(source, action)
+  local labels = taken_labels[source]
+  if not labels then
+    if taken_count > 500 then taken_labels, taken_count = {}, 0 end
+    labels = {}
+    taken_labels[source] = labels
+    taken_count = taken_count + 1
+  end
+  labels[action] = labels[action] or source .. ": " .. action
+  return labels[action]
+end
+
+-- damage to a player of the group; the environment (falling, lava) has no source
+parser.AddTaken = function(self, name, source, action, value)
+  value = tonumber(value)
+  if type(name) ~= "string" or not value then return end
+  if not data.classes[name] then self:ScanName(name) end
+
+  local detail = action
+  if source then detail = TakenLabel(source == name and "Self" or source, action) end
+
+  local current = data.taken[1]
+  if start_next_segment then
+    local now = GetTime()
+    if not early or early_time + 5 <= now then early = {} end
+    early_time = now
+    current = early
+  end
+  CountDamage(data.taken[0], name, detail, value)
+  CountDamage(current, name, detail, value)
+  RefreshWindows()
+end
+
+-- damage to an enemy, by who did it; follows the AddData call for the same hit
+parser.AddTarget = function(self, target, source, value)
+  local owner = config.merge_pets == 1 and data.classes[source]
+  if owner and data.classes[owner] then source = owner end
+  CountDamage(data.targets[0], target, source, tonumber(value))
+  CountDamage(data.targets[1], target, source, tonumber(value))
+end
+
+-- What each spell's hits were made of: { hits, hits that could crit, crits,
+-- biggest hit }. "kind" is "hit", "crit" or "tick" (periodic, can't crit).
+local function CountHit(entry, action, value, kind)
+  local hits = entry._hits
+  if not hits then
+    hits = {}
+    entry._hits = hits
+  end
+  local hit = hits[action]
+  if not hit then
+    hit = { 0, 0, 0, 0 }
+    hits[action] = hit
+  end
+  hit[1] = hit[1] + 1
+  if kind ~= "tick" then hit[2] = hit[2] + 1 end
+  if kind == "crit" then hit[3] = hit[3] + 1 end
+  if value > hit[4] then hit[4] = value end
+end
+
+parser.AddData = function(self, source, action, target, value, school, datatype, effective_override, kind)
   -- abort on invalid input
   if type(source) ~= "string" then return end
   if not tonumber(value) then return end
@@ -155,26 +462,33 @@ parser.AddData = function(self, source, action, target, value, school, datatype)
   source = trim(source)
 
   -- prevent self-damage from being tracked
-  if datatype == "damage" and source == target then
+  if datatype == "damage" and (source == target or action == power_overwhelming) then
     return
   end
 
-  -- clear "current" on fight start
-  if start_next_segment and data["classes"][source] and data["classes"][source] ~= "__other__" then
-    data["damage"][1] = {}
-    data["heal"][1] = {}
-
-    start_next_segment = nil
+  -- Classify the opening source before writing to either segment. A new pet
+  -- may not have an entry in data.classes until its first hit.
+  local sourceType
+  if start_next_segment then
+    sourceType = self:ScanName(source)
+    if not sourceType then return end
+    PrepareSegment(sourceType == "PLAYER" or sourceType == "PET")
   end
 
   -- calculate effective value (heal)
   local effective = 0
   if datatype == "heal" then
-    local unitstr = UnitByName(target)
+    local unitstr
+    local override = type(effective_override) == "number" and effective_override >= 0 and effective_override <= tonumber(value)
+    if override then
+      effective = effective_override
+    else
+      unitstr = UnitByName(target)
+    end
 
     if unitstr then
       -- calculate the effective healing of the current data
-      effective = math.min(UnitHealthMax(unitstr) - UnitHealth(unitstr), value)
+      effective = math.max(0, math.min(UnitHealthMax(unitstr) - UnitHealth(unitstr), value))
     end
   end
 
@@ -184,14 +498,14 @@ parser.AddData = function(self, source, action, target, value, school, datatype)
 
     -- detect source and write initial table
     if not entry[source] then
-      local type = parser:ScanName(source)
-      if type == "PET" then
+      sourceType = sourceType or self:ScanName(source)
+      if sourceType == "PET" then
         -- create owner table if not yet existing
         local owner = data["classes"][source]
         if not entry[owner] and parser:ScanName(owner) then
           entry[owner] = { ["_sum"] = 0, ["_ctime"] = 1 }
         end
-      elseif not type then
+      elseif not sourceType then
         -- invalid or disabled unit type
         break
       end
@@ -209,7 +523,7 @@ parser.AddData = function(self, source, action, target, value, school, datatype)
       -- remove pet data
       entry[source] = nil
 
-      action = "Pet: " .. source
+      action = PetAction(source, action)
       source = data["classes"][source]
 
       -- write data into owner
@@ -222,6 +536,7 @@ parser.AddData = function(self, source, action, target, value, school, datatype)
       -- write overall value and per spell
       entry[source][action] = (entry[source][action] or 0) + tonumber(value)
       entry[source]["_sum"] = (entry[source]["_sum"] or 0) + tonumber(value)
+      if kind then CountHit(entry[source], action, tonumber(value), kind) end
 
       if datatype == "heal" then
         -- write effective healing sumary
@@ -232,24 +547,86 @@ parser.AddData = function(self, source, action, target, value, school, datatype)
         entry[source]["_effective"][action] = (entry[source]["_effective"][action] or 0) + tonumber(effective)
       end
 
-      entry[source]["_ctime"] = entry[source]["_ctime"] or 1
-      entry[source]["_tick"] = entry[source]["_tick"] or GetTime()
-
-      if entry[source]["_tick"] + 5 < GetTime() then
-        entry[source]["_tick"] = GetTime()
-        entry[source]["_ctime"] = entry[source]["_ctime"] + 5
-      else
-        entry[source]["_ctime"] = entry[source]["_ctime"] + (GetTime() - entry[source]["_tick"])
-        entry[source]["_tick"] = GetTime()
+      -- the first data of a session starts the fight timer too
+      if segment == 1 and not start_next_segment then
+        if not fight.active then FightStart(GetTime()) end
+        fight.last = GetTime()
+        if datatype == "damage" and data["classes"][source] ~= "__other__" then
+          parser:Engage()
+        end
       end
+
+      CountTime(entry[source])
     end
   end
 
-  for id, callback in pairs(parser.callbacks.refresh) do
-    callback()
-  end
+  RefreshWindows()
+  return true
 end
 
 parser.callbacks = {
   ["refresh"] = {}
 }
+
+-- data sources: each parser file registers one. Only one is active at a time,
+-- picked by the "source" setting (1: best available, then a forced one).
+--   available() returns true when the client can feed it
+--   enable() registers its events and sets parser's OnEvent handler
+local source_order = { "classicapi", "nampower", "combatlog" }
+local source_ids = { classicapi = 2, nampower = 3, combatlog = 4 }
+
+parser.sources = {}
+parser.source_labels = {
+  classicapi = "ClassicAPI",
+  nampower = "Nampower",
+  combatlog = "Chat Combat Log",
+}
+
+parser.RegisterSource = function(self, name, source)
+  self.sources[name] = source
+end
+
+parser.SelectSource = function(self)
+  local wanted = config.source or 1
+  local pick
+
+  for _, name in pairs(source_order) do
+    local src = self.sources[name]
+    if src and (wanted == 1 or source_ids[name] == wanted) and src.available() then
+      pick = name
+      break
+    end
+  end
+
+  -- a forced source that is missing falls back to the best available one,
+  -- and says why it couldn't be used
+  self.unavailable = nil
+  if not pick and wanted ~= 1 then
+    for name, id in pairs(source_ids) do
+      if id == wanted then
+        local src = self.sources[name]
+        self.unavailable = name
+        self.unavailable_reason = src and src.why and src.why() or "not loaded"
+      end
+    end
+  end
+
+  if not pick then
+    for _, name in pairs(source_order) do
+      local src = self.sources[name]
+      if src and src.available() then pick = name break end
+    end
+  end
+
+  if pick == self.active_source then return pick end
+
+  self:UnregisterAllEvents()
+  self:SetScript("OnEvent", nil)
+  if self.active_source and self.sources[self.active_source].disable then
+    self.sources[self.active_source].disable()
+  end
+
+  self.active_source = pick
+  if pick then self.sources[pick].enable() end
+  return pick
+end

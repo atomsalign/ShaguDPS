@@ -1,68 +1,320 @@
 # ShaguDPS
 
-A very small and lightweight damage meter. The combat log is parsed in a locale-independent way and should work on every 1.12 (vanilla) and 2.4.3 (burning crusade) based client.
+[![ClassicAPI](https://img.shields.io/badge/ClassicAPI-Optional-yellow.svg)](https://github.com/brues-code/ClassicAPI)
+[![Nampower](https://img.shields.io/badge/Nampower-Optional-yellow.svg)](https://github.com/brues-code/nampower)
+[![SuperWoW](https://img.shields.io/badge/SuperWoW-Optional-yellow.svg)](https://github.com/balakethelock/SuperWoW)
 
-The goal is not to compete with the big players like [DPSMate](https://github.com/Geigerkind/DPSMate) or [Recount](https://www.curseforge.com/wow/addons/recount),
-but instead to offer a simple damage tracker, that is fast and uses the least amount of resources as possible.
+A lightweight damage, healing, threat and dispel meter for OctoWoW 1.18.1
+(Interface 11200, Lua 5.0). This fork adds server threat, saved boss kills and wipes,
+optional native bar smoothing, and a preview for testing window layouts.
 
-**So don't expect to see anything fancy here.**
+It reads structured combat events from **ClassicAPI** or **Nampower** when one is loaded
+and falls back to parsing the chat combat log on a plain client.
 
-![ShaguDPS](screenshot.jpg)
+Current version: 4.6.5.
+See the [changelog](CHANGELOG.md) for release changes.
 
-![ShaguDPS](screenshot2.jpg)
+## Contents
 
-## Installation (Vanilla, 1.12)
-1. Download **[Latest Version](https://github.com/shagu/ShaguDPS/archive/master.zip)**
-2. Unpack the Zip file
-3. Rename the folder "ShaguDPS-master" to "ShaguDPS"
-4. Copy "ShaguDPS" into Wow-Directory\Interface\AddOns
-5. Restart Wow
+- [Screenshots](#screenshots)
+- [Installation](#installation)
+- [Features](#features)
+- [Data sources](#data-sources)
+- [Commands](#commands)
+- [Combat log range](#combat-log-range)
+- [Diagnostics](#diagnostics)
+- [Notes](#notes)
+- [Credits](#credits)
 
-## Installation (The Burning Crusade, 2.4.3)
-1. Download **[Latest Version](https://github.com/shagu/ShaguDPS/archive/master.zip)**
-2. Unpack the Zip file
-3. Rename the folder "ShaguDPS-master" to "ShaguDPS-tbc"
-4. Copy "ShaguDPS-tbc" into Wow-Directory\Interface\AddOns
-5. Restart Wow
+## Screenshots
+
+Settings and sample Threat and Damage rows from `/sdps test`.
+
+| Classic with the default palette | Classic with Golden UI |
+| --- | --- |
+| ![Default Classic settings and meters](docs/screenshots/classic-default.png) | ![Golden Classic settings and meters](docs/screenshots/classic-golden.png) |
+
+| Classic with Darkened UI | Flat |
+| --- | --- |
+| ![Darkened Classic settings and meters](docs/screenshots/classic-darkened.png) | ![Flat settings and meters](docs/screenshots/flat.png) |
+
+## Installation
+
+1. Download the latest version and unpack it.
+2. Make sure the folder is named `ShaguDPS` (not `ShaguDPS-master`).
+3. Copy `ShaguDPS` into `Wow-Directory\Interface\AddOns`.
+4. Restart the game (a reload is not enough when a new texture file was added).
+
+When updating, back up the addon and your SavedVariables first. Settings and boss
+history carry over.
+
+Optional client mods: [ClassicAPI](https://github.com/brues-code/ClassicAPI),
+[Nampower](https://github.com/brues-code/nampower) and [SuperWoW](https://github.com/balakethelock/SuperWoW).
+None of them is required; ClassicAPI is needed for Dispels mode.
+
+## Features
+
+### Modes
+
+Pick the mode from the title menu of each window; every window can show a different one.
+
+| Mode | Shows |
+|------|-------|
+| Damage | Total damage, DPS and share on one bar: `37K (2388 DPS) [62.1%]` |
+| Heal | Effective healing, HPS and share, with overhealing as the lighter bar behind: `1500 (97 HPS) [100%]` |
+| Threat | The threat list of your current target, from the server's threat API |
+| Dispels | Successful removals, done or received (choose per window) |
+| Taken | Damage each group member took, with the enemies and spells in the tooltip |
+| Targets | Damage to each enemy, with the players who did it in the tooltip |
+| Interrupts | Interrupted casts per player, with the spells, abilities and enemies in the tooltip |
+
+Threat, Dispels, Damage Taken, Damage by Target and Interrupts are optional. Each has its own
+switch under *Modes* in the settings, all off by default. A mode that is off is not in the menu
+and records nothing, so it uses no memory; turning it off clears its live data. A window on that
+mode shows Damage until it is turned on again. Saved fights keep a mode only if it was on when the
+fight started.
+
+Hover a Damage or Heal bar for the details of each spell. With the ClassicAPI data source they
+include the crit rate, the average and the biggest hit.
+
+Large numbers are shortened (`37K`, `1.23M`). Chat reports use the same format, add the
+overhealing to heal lines and name the boss, kill or wipe and the fight length for saved fights.
+
+### Segments and boss fight history
+
+The segment menu reads *Current*, *Fights*, *Wipes* and *Overall*.
+
+- *Fights* opens the last boss kills, newest first, with their length. A boss that
+  surrenders instead of dying, like Majordomo Executus, counts as a kill.
+  With ClassicAPI 1.23.5 or newer, a fight with several bosses is a kill only
+  when all of them are beaten.
+- *Wipes*, below Fights, opens the last boss wipes. Each list has its own limit,
+  so wipes cannot evict kills.
+- *Saved Fights* and *Saved Wipes* in the settings choose how many of each are kept, up to
+  20; the defaults are 12 kills and 4 wipes. Lowering one deletes the oldest fights when the
+  slider is released. At 0, *Fights* or *Wipes* also leaves the segment menu.
+- A fight counts as a boss fight when someone in the group targeted a raid boss
+  (boss classification or skull level) while it ran. Trash fights are not kept.
+- The history is saved per character and survives reloads and logouts. A raid boss fight
+  takes roughly 50 KB, and more with the optional modes on; the default 16 saved attempts
+  use roughly 0.8 MB at that size, the maximum of 40 roughly 2 MB.
+  Actual size varies with fight data. *Reset Data* clears both lists.
+- With ClassicAPI, boss deaths are detected by GUID; otherwise the chat death message is used.
+
+### Threat
+
+- Shows each player's threat and percent of their pull threshold, with a red *Pull Aggro*
+  line where you would take aggro: 110% of the tank's threat in melee range, 130% at range.
+  The number after it, like *(+1.2K)*, is the threat you can still add before you pull.
+  The server shows the aggro holder at 100%. Hover a bar to see who has aggro.
+- TPS is a rolling five-second average. Switching targets clears the old bars and
+  requests fresh data, after a brief guard if a reply was still outstanding.
+- Polls up to twice per second with one request pending, while a window shows threat
+  or the Near-Pull Warning is on, and you target an engaged elite or boss in a group.
+  Timeouts delay retries by one, two, then four seconds. Unmatched replies outside the guard can supply the
+  display and temporarily suppress polling when another meter is active.
+- Old bars clear when the target dies, combat ends, you leave the group, or no reply
+  arrives for three seconds.
+- If you are missing from the reply, the threshold shows a raw-threat range of 110% to 130%
+  of the tank's threat until your range is known.
+- The server payload has no request ID or target GUID. The request guard reduces
+  stale replies, but attribution remains approximate when replies arrive late or
+  another addon queries at the same time.
+- **Near-Pull Warning** under *Threat Warnings* in `/sdps config` defaults to
+  Off, with thresholds from 80% to 100%. It shows a screen message on reaching the selected server pull-relative
+  percentage, also when another addon asked the server. It skips the aggro holder
+  and rearms after dropping more than five percentage points below the threshold
+  or changing targets. It also works with the Threat mode off or no Threat window open.
+- **Warning Sound** and **Screen Flash** add a sound and red screen edges to that warning. Both
+  are off by default, and each plays once when you turn it on.
+- Other addons can call `ShaguDPS.threat:Register(func)` to get `func(percent, tanking)` whenever
+  your threat on the target changes, and `Unregister(func)` to stop. `percent` is relative to the
+  pull threshold and nil without valid data. It works with the Threat mode off.
+
+### Dispels
+
+Turn on *Dispels* in the settings, select it in the mode menu, then open the menu again to choose *Done* or *Received*.
+Bars show successful removals and share; tooltips list the top ten removed auras and the
+players involved, and the dispelling abilities when ClassicAPI supplies them.
+
+- Curse, disease, poison and magic removals all count, including offensive magic dispels.
+  Each aura removed counts once, so one cast that removes several auras can count more than once.
+- Failed attempts and casts alone do not count.
+- Only aggregate counts are kept, not timestamps. Fights saved before 4.6 have no dispel data
+  and say so instead of showing zero.
+- Recording needs ClassicAPI with `COMBAT_LOG_EVENT_UNFILTERED` and works independently of
+  the selected damage source. Aura-driven dispels and casts the client didn't see show an
+  unknown ability.
+
+### Damage Taken, Damage by Target and Interrupts
+
+- Damage Taken and Damage by Target need ClassicAPI as the data source. Interrupts need
+  ClassicAPI, with any data source.
+- Damage taken includes falling, lava and other environmental damage, and damage from
+  mind-controlled members. Absorbed damage is not included.
+- Damage taken alone does not start a new Current segment. The blows just before the group's
+  first hit are part of the fight.
+- An interrupt by a pet, like Spell Lock, counts for its owner.
+- Some servers don't report the interrupt of a spell that also deals damage, such as Kick,
+  Pummel and Earth Shock. Those can't be counted there.
+
+### Time per second
+
+- *Active Time* (default): each unit's own time spent dealing damage.
+- *Fight Duration*: the time from the first to the last blow between the group and an enemy,
+  the same for everyone, like Chronicle and most raid parses. Windows keep ticking while a
+  fight runs and settle on the last blow when it ends. Fights saved by an older version keep
+  the length they were saved with.
+
+Bar tooltips show the active time and, in fight duration mode, the fight time and the share
+of it the unit was active.
+
+### Window and appearance
+
+- **Themes:** *Classic* (default, tooltip-style window with the silver border and stock
+  dialogs) or the original *Flat* look. Switch with the settings or `/sdps theme 0|1`;
+  it needs a reload.
+- **Textures:** eight bar textures, including three in the style of Puppeteer's health bars
+  and *Blizzard Retail (Modern)* (`/sdps texture 8`) with modern palette colors for all nine classes.
+- **Class icons** beside player names in Damage, Heal and Threat, scaled with the bar height.
+- **Lock button** next to the + button locks or unlocks moving and resizing of all windows.
+- **Native bar smoothing:** separate *Smooth Damage / Heal Bars* and *Smooth Threat Bars*
+  options, both off by default. Requires ClassicAPI's status-bar interpolation feature;
+  other clients keep immediate bars. Options take effect without a reload. Only the
+  fills animate: numbers, ranking and recorded totals update immediately. Dispel bars
+  stay immediate, and rows snap when reassigned or switched to another segment/target.
+- New windows start with the size and view of the first window.
+- Long names no longer run into the numbers, and unmerged pets show as "Owner - Pet".
+- The settings window closes with Escape.
+- The settings window follows ShaguTweaks Darkened/Golden UI when its recolor
+  function is available, including controls built on first opening.
+- Classic meter headers use a silver stone strip with the default palette.
+  They use Golden UI's palette for their fading underline and
+  native stone title strip when Golden UI is active in ShaguTweaks.
+
+### Performance
+
+- Unit lookups are cached per GUID, so busy raids cost less.
+- Windows showing the same segment share sorted display data and skip repainting unchanged rows.
+- Hidden windows don't refresh, and names and labels are cached.
+
+## Data sources
+
+Pick one in the settings or with `/sdps source`. *Auto* takes the best one loaded, and the
+settings show which source is in use and why a forced one isn't available.
+
+| Source | Reads | Notes |
+|--------|-------|-------|
+| **ClassicAPI** (preferred) | `COMBAT_LOG_EVENT_UNFILTERED` | Needs a build that includes the combat log. Units come with GUIDs and group/pet flags, so group members, pets, guardians and totems are found without scanning names, and nothing depends on the client language. |
+| **Nampower** | `SPELL_DAMAGE_EVENT_*`, `AUTO_ATTACK_*`, `DAMAGE_SHIELD_*`, `SPELL_HEAL_BY_*` | Needs GUID unit tokens from SuperWoW or ClassicAPI, otherwise it isn't used. Nampower 4.5.0 and later enable the events when ShaguDPS registers them; older versions get `NP_EnableAutoAttackEvents` and `NP_EnableSpellHealEvents` set to `1`. |
+| **Chat combat log** | The localized combat log text | The original parser, used when neither of the above is available. |
+
+Pets and totems of group members are matched to their owner through the GUID
+(`UnitOwnerGUID` with ClassicAPI, the owner token with SuperWoW).
+With pet merging enabled, the owner's breakdown keeps separate pet abilities,
+such as `Pet: Gratal - Firebolt`. Existing combined pet entries remain as recorded;
+reset data to start a clean breakdown after updating. Pet/ability labels are cached.
+With ClassicAPI, current combat-event flags invalidate cached ownership when a
+demon turns hostile or returns to your control. Hostile damage is not credited to
+the former owner; Track All can still show the creature separately.
+
+### Healing and overhealing
+
+ClassicAPI reports overhealing with each heal. A positive value is used for effective
+healing. Zero is ambiguous on older builds, so it is trusted only after positive overhealing
+has been seen in the session and only for visible targets with a maximum health above 100;
+otherwise effective healing is estimated from the target's health. ClassicAPI predicts
+overhealing on the client, so it isn't server-authoritative. Nampower and the chat parser
+always use the health-based estimate.
+
+### Shields
+
+Newer ClassicAPI builds name damage shields such as Thorns. Older builds and ambiguous
+events show *Reflect (School)*. Damage ownership is the same either way.
 
 ## Commands
 
-The following commands can be used to access the settings:
-* **/shagudps**
-* **/sdps**
-* **/sd**
+`/shagudps`, `/sdps` or `/sd`:
 
-If one is already used by another addon, just pick an alternative command.
-Available options are:
-
-```
+```text
+/sdps config           Open the settings
+/sdps threatdebug      Measure threat requests/replies for 10 seconds
+/sdps test             Toggle sample rows in all meter views
+/sdps perf             Measure addon CPU/memory for 10 seconds
 /sdps visible 1        Show main window (0 or 1)
-/sdps height 17        Bar height (any number)
+/sdps height 15        Bar height (any number)
+/sdps spacing 0        Bar spacing
 /sdps trackall 0       Track all nearby units (0 or 1)
-/sdps texture 2        Set the statusbar texture (1 to 4)
+/sdps mergepet 1       Merge pets into owner data (0 or 1)
+/sdps source 1         Data source (1 auto, 2 ClassicAPI, 3 Nampower, 4 chat log)
+/sdps time 0           Per second time (0 active time, 1 fight duration)
+/sdps fights 12        Boss kills to keep (0 to 20)
+/sdps wipes 4          Boss wipes to keep (0 to 20)
+/sdps threat 0         Threat mode (0 or 1)
+/sdps dispels 0        Dispels mode (0 or 1)
+/sdps taken 0          Damage Taken mode (0 or 1)
+/sdps targets 0        Damage by Target mode (0 or 1)
+/sdps interrupts 0     Interrupts mode (0 or 1)
+/sdps texture 2        Statusbar texture (1 to 8)
 /sdps pastel 0         Use pastel colors (0 or 1)
 /sdps backdrop 1       Show window backdrop and border (0 or 1)
-/sdps lock 0           Lock window and prevent it from being moved
+/sdps theme 1          Theme (0 flat, 1 classic), needs a reload
+/sdps lock 0           Lock windows
 /sdps toggle           Toggle visibility of the main window
 ```
 
-## Combat Log Range
+## Combat log range
 
-ShaguDPS relies fully on the combat log and does not have any sort of raid-syncing between players.
-That means, thing you see are limited by the maximum range your combat log can display. The game defaults are set to 40 yards.
-If you want to increase that range, you can run the following command in order to set it to 200:
+ShaguDPS has no raid syncing between players: it sees what your client is told about, which
+is limited by the combat log range (40 yards by default). This applies to every data source.
+To raise it to 200:
 
-    /run for _,n in pairs({"Party", "PartyPet", "FriendlyPlayers", "FriendlyPlayersPets", "HostilePlayers", "HostilePlayersPets", "Creature" }) do SetCVar("CombatLogRange"..n, 200) end
+```
+/run for _,n in pairs({"Party", "PartyPet", "FriendlyPlayers", "FriendlyPlayersPets", "HostilePlayers", "HostilePlayersPets", "Creature" }) do SetCVar("CombatLogRange"..n, 200) end
+```
 
-Alternatively you can set it manually in your Config.wtf:
+Or in your `Config.wtf`:
 
-    SET CombatLogRangeParty "200"
-    SET CombatLogRangePartyPet "200"
-    SET CombatLogRangeFriendlyPlayers "200"
-    SET CombatLogRangeFriendlyPlayersPets "200"
-    SET CombatLogRangeHostilePlayers "200"
-    SET CombatLogRangeHostilePlayersPets "200"
-    SET CombatLogRangeCreature "200"
+```
+SET CombatLogRangeParty "200"
+SET CombatLogRangePartyPet "200"
+SET CombatLogRangeFriendlyPlayers "200"
+SET CombatLogRangeFriendlyPlayersPets "200"
+SET CombatLogRangeHostilePlayers "200"
+SET CombatLogRangeHostilePlayersPets "200"
+SET CombatLogRangeCreature "200"
+```
 
-You should keep in mind that some unitframe-addons rely on the combat log range to be set exactly to "40".
-Increasing the range, can break the 40y range checks of those, and others might simply reset it back to "40".
+Some unit frame addons rely on the range being exactly `40` for their range checks, and some
+reset it back to `40`.
+
+## Diagnostics
+
+The [4.6.2 validation checklist](docs/validation-4.6.2.md) covers warlock damage/pets,
+healing accuracy, native smoothing, and a repeatable in-game performance comparison.
+
+- `/sdps threatdebug` counts threat requests and replies for ten seconds, including
+  changed, empty, malformed, ignored, unmatched accepted replies and timeouts.
+- `/sdps perf` measures ShaguDPS for ten seconds. Memory is reported in KB with its change;
+  garbage collection can change that value. CPU results need a ClassicAPI build with addon
+  profiling: run `/console scriptProfile 1` and `/reload` first, and switch it off again with
+  `/console scriptProfile 0` and `/reload`, because profiling adds overhead. The values are
+  elapsed addon CPU milliseconds and milliseconds per second, not an FPS measurement.
+  Builds without profiling report it as unsupported and are otherwise unaffected.
+
+## Notes
+
+- Saved variables are `ShaguDPS_Config` and `ShaguDPS_Fights`, both per character.
+- Display caches are not saved with fight history.
+- The combat log events and global strings the chat parser uses are listed in
+  [docs/combat-log.md](docs/combat-log.md).
+- Detailed notes per release are in [docs/](docs/).
+
+## Credits
+
+- **Shagu** created the original meter. [ShaguDPS](https://github.com/shagu/ShaguDPS)
+- **Duciel** developed the Nampower parser this fork builds on. [Duciel's ShaguDPS fork](https://github.com/Duciel/ShaguDPS)
+- **brues-code** develops ClassicAPI, which provides structured combat events and native bar smoothing. [ClassicAPI](https://github.com/brues-code/ClassicAPI)
+- **TWThreat contributors** provided the reference for the server threat protocol and Tank Mode reply format. [TWThreat](https://github.com/MarcelineVQ/TWThreat)
+- **NovaElysium** provided a reference for threat retry handling. [CawDPSMeter](https://github.com/NovaElysium/CawDPSMeter)
+- **Bodify** created the Blizzard Retail bar texture used by the Modern preset. [Texture attribution and rights notice](img/bars/BlizzardRetailBar-attribution.txt)

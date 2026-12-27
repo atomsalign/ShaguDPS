@@ -14,7 +14,17 @@ local textures = {
   "Interface\\BUTTONS\\WHITE8X8",
   "Interface\\TargetingFrame\\UI-StatusBar",
   "Interface\\Tooltips\\UI-Tooltip-Background",
-  "Interface\\PaperDollInfoFrame\\UI-Character-Skills-Bar"
+  "Interface\\PaperDollInfoFrame\\UI-Character-Skills-Bar",
+  "Interface\\AddOns\\ShaguDPS\\img\\bars\\Puppeteer",
+  "Interface\\AddOns\\ShaguDPS\\img\\bars\\Puppeteer-Shineless",
+  "Interface\\AddOns\\ShaguDPS\\img\\bars\\Puppeteer-Flat",
+  "Interface\\AddOns\\ShaguDPS\\img\\bars\\BlizzardRetailBar",
+}
+
+-- names of the textures above, as the settings show them
+local texture_names = {
+  "Flat", "Blizzard", "Tooltip", "Skill Bar",
+  "Puppeteer", "Puppeteer Shineless", "Puppeteer Flat", "Blizzard Retail (Modern)",
 }
 
 -- a basic rounding function
@@ -56,11 +66,6 @@ local data = {
   classes = {},
 }
 
-local dmg_table = {}
-local view_dmg_all = { }
-local view_dps_all = { }
-local playerClasses = {}
-
 -- default config
 local config = {
   -- size
@@ -70,13 +75,33 @@ local config = {
   -- tracking
   track_all_units = 0,
   merge_pets = 1,
+  source = 1,     -- 1: auto, 2: ClassicAPI, 3: Nampower, 4: chat combat log
+  time_mode = 0,  -- 0: active time per unit, 1: fight duration for everyone
+
+  -- boss fights kept in the history
+  saved_fights = 12,
+  saved_wipes = 4,
+
+  -- optional modes; a mode that is off records nothing
+  view_threat = 0,
+  view_dispels = 0,
+  view_taken = 0,
+  view_targets = 0,
+  view_interrupts = 0,
 
   -- appearance
   visible = 1,
   backdrop = 1,
   texture = 2,
   pastel = 0,
+  class_icons = 1,
+  smooth_bars = 0,
+  smooth_threat = 0,
+  threat_warning = 0, -- off, then 80% through 100% in five-point steps
+  threat_sound = 0,
+  threat_flash = 0,
   lock = 0,
+  theme = 1,      -- 1: classic Blizzard look, 0: original flat look
 }
 
 local internals = {
@@ -85,6 +110,18 @@ local internals = {
   ["_tick"] = true,
   ["_esum"] = true,
   ["_effective"] = true,
+  ["_hits"] = true,
+  -- threat view
+  ["_perc"] = true,
+  ["_tank"] = true,
+  ["_melee"] = true,
+  ["_tps"] = true,
+  ["_pull"] = true,
+  ["_minimum"] = true,
+  ["_left"] = true,
+  ["_auras"] = true,
+  ["_abilities"] = true,
+  ["_players"] = true,
 }
 
 -- create core component frames
@@ -96,9 +133,25 @@ local window = {}
 ShaguDPS.data = data
 ShaguDPS.config = config
 ShaguDPS.textures = textures
+ShaguDPS.texture_names = texture_names
 ShaguDPS.window = window
 ShaguDPS.settings = settings
 ShaguDPS.internals = internals
 ShaguDPS.parser = parser
 ShaguDPS.round = round
 ShaguDPS.expansion = expansion
+
+-- the theme is read once when the frames are built, so switching it needs a reload
+StaticPopupDialogs["SHAGUDPS_RELOAD"] = {
+  text = "ShaguDPS: the new theme needs a UI reload. Reload now?",
+  button1 = ACCEPT,
+  button2 = CANCEL,
+  OnAccept = function() ReloadUI() end,
+  timeout = 0,
+  whileDead = 1,
+  hideOnEscape = 1,
+}
+
+-- the active theme: nil until the saved variables are loaded, then true for the
+-- classic look. Frames built before that get their skin once it is known.
+ShaguDPS.classic = nil
