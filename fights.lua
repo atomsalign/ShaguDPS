@@ -1,3 +1,4 @@
+if ShaguDPS_Classic then setfenv(1, ShaguDPS_Classic) end   -- 1.14.2, see Classic.lua
 -- Fight history: a copy of the "current" segment of each boss fight, kept
 -- in ShaguDPS_Fights (per character, so it survives a reload or logout).
 --

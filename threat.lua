@@ -1,3 +1,4 @@
+if ShaguDPS_Classic then setfenv(1, ShaguDPS_Classic) end   -- 1.14.2, see Classic.lua
 -- Threat view: the server's threat list for the current target.
 --
 -- 1.18.1 servers answer a threat query sent as an addon message with the
@@ -188,6 +189,25 @@ local function Entry(name)
   return entry
 end
 
+-- The server lists everyone who has threat on the target, also strangers. These
+-- are the names that stay when only the group is shown: members and their pets.
+local members, hidden = {}, 0
+local function AddMember(unit)
+  local name = UnitName(unit)
+  if name then members[name] = true end
+end
+
+local function ReadMembers()
+  Wipe(members)
+  AddMember("player")
+  AddMember("pet")
+  local raid = GetNumRaidMembers()
+  for i = 1, raid do AddMember("raid" .. i) AddMember("raidpet" .. i) end
+  if raid == 0 then
+    for i = 1, GetNumPartyMembers() do AddMember("party" .. i) AddMember("partypet" .. i) end
+  end
+end
+
 -- "name:tank:threat:percent:melee;..."
 local row_pattern = "([^:;]+):([01]):([^:;]+):([^:;]+):([01])"
 local function ValidPayload(list)
@@ -207,28 +227,37 @@ local function ParseAnswer(list, now)
   local seen, count = {}, 0
   local tank_threat, my_threat, my_melee = 0, nil, nil
   local me = UnitName("player")
+  local group_only = config.threat_outsiders == 0
+  if group_only then ReadMembers() end
+  hidden = 0
 
   -- Accept decimal numeric fields, just like the reference addon. Match fields
   -- first, then validate them as TWThreat does instead of requiring integers.
   for name, tank, value, perc, melee in string.gfind(list, row_pattern) do
     value, perc = tonumber(value), tonumber(perc)
-    local entry = Entry(name)
-    entry._sum = value
-    entry._perc = perc
-    entry._tank = tank == "1" or nil
-    entry._melee = melee == "1" or nil
-    entry._tps = TPS(name, value, now)
-    seen[name] = true
     count = count + 1
+    if tank == "1" then tank_threat = value end
 
-    if entry._tank then tank_threat = value end
-    if name == me then
-      my_melee = entry._melee
-      my_threat = not entry._tank and value or nil
+    -- whoever has aggro stays: that threat decides when you pull
+    if group_only and tank ~= "1" and not members[name] then
+      hidden = hidden + 1
+    else
+      local entry = Entry(name)
+      entry._sum = value
+      entry._perc = perc
+      entry._tank = tank == "1" or nil
+      entry._melee = melee == "1" or nil
+      entry._tps = TPS(name, value, now)
+      seen[name] = true
+
+      if name == me then
+        my_melee = entry._melee
+        my_threat = not entry._tank and value or nil
+      end
+
+      -- class colors for group members
+      if not data.classes[name] then parser:ScanName(name) end
     end
-
-    -- class colors for group members
-    if not data.classes[name] then parser:ScanName(name) end
   end
 
   if not seen[me] and count >= rows and not rows_cut then
@@ -331,7 +360,8 @@ local function RowsNeeded()
   for i = 1, 10 do
     local w = window[i]
     if w and config[i] and config[i].view == 5 and w:IsVisible() then
-      bars = math.max(bars or 0, config[i].bars or 8)
+      -- while the hook of the window is pulled up, it shows the whole list
+      bars = math.max(bars or 0, w.peek and not rows_cut and 40 or config[i].bars or 8)
     end
   end
   return bars
@@ -355,7 +385,11 @@ threat.GetStatus = function(self)
     return "Threat data stopped arriving. Waiting for a fresh reply."
   elseif self.last_answer then
     return "The server returned no threat entries for this target."
-  elseif self.requested_at and GetTime() - self.requested_at >= 3 then
+  elseif self.requested_at and GetTime() - self.requested_at >= 3 and not UnitAffectingCombat("player") then
+    return "Attack the target to see its threat list."
+  elseif self.requested_at and GetTime() - self.requested_at >= 3 and GetTime() - self.requested_at < 12 then
+    return "No threat reply yet. Trying again..."
+  elseif self.requested_at and GetTime() - self.requested_at >= 12 then
     return "No threat reply received. This view requires the server threat API."
   end
   return "Waiting for threat data from the server."
@@ -393,11 +427,14 @@ local function Query(now)
   local channel = GetNumRaidMembers() > 0 and "RAID" or "PARTY"
   pending_key, pending_at = TargetKey(), now
   if measurement then measurement.sent = measurement.sent + 1 end
+  -- hidden strangers take up rows too, so ask for that many more
+  if not rows_cut then bars = bars + hidden end
   SendAddonMessage(QUERY_PREFIX, "limit=" .. math.min(40, bars), channel)
 end
 
 threat:RegisterEvent("CHAT_MSG_ADDON")
 threat:RegisterEvent("PLAYER_TARGET_CHANGED")
+threat:RegisterEvent("PLAYER_REGEN_DISABLED")
 threat:RegisterEvent("PLAYER_REGEN_ENABLED")
 
 threat:SetScript("OnEvent", function()
@@ -423,6 +460,14 @@ threat:SetScript("OnEvent", function()
     if not ValidPayload(payload) then
       if measurement then measurement.malformed = measurement.malformed + 1 end
       if rows > MIN_ROWS then rows, rows_cut = MIN_ROWS, true end
+      for i = 1, 10 do
+        if window[i] and window[i].peek and not rows_cut then
+          -- the whole list doesn't fit in one message: ask again for the usual rows
+          rows_cut = true
+          pending_at, pending_key, threat.pending = nil, nil, nil
+          threat.tick = 0
+        end
+      end
       return
     end
     local matched = pending_at ~= nil
@@ -470,10 +515,19 @@ threat:SetScript("OnEvent", function()
     threat.tick = 0
     -- Replies for the previous target must not delay the new target query.
     threat.last_foreign = nil
-    rows = MIN_ROWS
+    rows, hidden = MIN_ROWS, 0
     Refresh()
     Notify()
     Query(now)
+  elseif event == "PLAYER_REGEN_DISABLED" then
+    -- The server can stay silent until the player is on the target's list. Don't
+    -- sit out the pause that built up while only looking at the target.
+    if not threat.last_answer then
+      pending_at, pending_key, threat.pending = nil, nil, nil
+      threat.requested_at = nil
+      guard_until, retry_at, failures = 0, 0, -1
+      threat.tick = GetTime() + .3
+    end
   elseif event == "PLAYER_REGEN_ENABLED" then
     Wipe(history)
   end

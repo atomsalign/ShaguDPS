@@ -67,15 +67,15 @@ end
 local rows={row(true),row(true),row(false)}
 ShaguDPS.window.AlignValueColumns(rows,3,{40,65,35})
 for i=1,2 do
- assert(rows[i].textPercent.points.TOPRIGHT==-5)
- assert(rows[i].textRate.points.TOPRIGHT==-46)
- assert(rows[i].textRight.points.TOPRIGHT==-117)
- assert(rows[i].textLeft.points.BOTTOMRIGHT==-163)
- assert(rows[i].textRate.width==65)
+ assert(rows[i].textPercent.points.RIGHT==-5)
+ assert(rows[i].textRate.points.RIGHT==-46)
+ assert(rows[i].textRight.points.RIGHT==-117)
+ assert(rows[i].nameRight==163)
+ assert(not rows[i].textRate.width, 'a text with a width would wrap')
 end
 assert(not rows[3].textRight.points, 'hidden rows do not affect layout')
 ShaguDPS.window.AlignValueColumns(rows,2,{35,55,25})
-assert(rows[1].textRate.width==55 and rows[1].textRight.points.TOPRIGHT==-97)
+assert(rows[1].textRight.points.RIGHT==-97)
 print('Shared column alignment checks passed (Lua 5.0)')
 
 local dispelSegment = ShaguDPS.window.GetDispelSegment

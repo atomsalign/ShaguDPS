@@ -1,3 +1,4 @@
+if ShaguDPS_Classic then setfenv(1, ShaguDPS_Classic) end   -- 1.14.2, see Classic.lua
 -- load public variables into local
 local parser = ShaguDPS.parser
 

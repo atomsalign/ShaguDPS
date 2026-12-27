@@ -4,18 +4,18 @@ local source=file:read('*a');file:close()
 local first=assert(string.find(source,'  frame.ToggleFightList = function',1,true))
 local last=assert(string.find(source,'  frame.btnResize =',first,true))
 local function text()
- return {SetText=function(self,value) self.value=value end}
+ return {SetText=function(self,value) self.value=value end,GetStringWidth=function(self) return string.len(self.value)*5 end}
 end
 local list={entries={},fights={},shown=false,
  IsShown=function(self) return self.shown end,
  Show=function(self) self.shown=true end,Hide=function(self) self.shown=false end,
  ClearAllPoints=function() end,SetPoint=function(self,point,anchor,_,_,y) self.point,self.anchor,self.y=point,anchor,y end,
  GetWidth=function() return 150 end,
- SetHeight=function(self,value) self.height=value end,
+ SetHeight=function(self,value) self.height=value end,SetWidth=function(self,value) self.width=value end,
  SetBackdrop=function() end,SetBackdropColor=function() end,SetBackdropBorderColor=function() end}
 for i=1,20 do list.entries[i]={caption=text(),time=text(),Show=list.Show,Hide=list.Hide} end
 local top,center=700,500
-local frame={fightList=list,btnFights={offset=-31},btnWipes={offset=-45},GetID=function() return 1 end,
+local frame={fightList=list,btnFights={offset=-31,GetWidth=function() return 50 end},btnWipes={offset=-45,GetWidth=function() return 50 end},GetID=function() return 1 end,
  GetTop=function() return top end,GetRight=function() return center+93 end,
  btnSegment={GetCenter=function() return center-34 end}}
 local screen=1755

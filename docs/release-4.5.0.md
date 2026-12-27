@@ -50,5 +50,4 @@ available on a plain client. Live threat requires the supported server addon
 message API and a grouped player targeting an engaged elite or boss.
 New ClassicAPI functionality is detected by API availability.
 
-The retail texture's source attribution and rights notice are included in
-`img/bars/BlizzardRetailBar-attribution.txt`.
+This version of the addon has the *Satin* texture in its place.

@@ -1,3 +1,4 @@
+if ShaguDPS_Classic then setfenv(1, ShaguDPS_Classic) end   -- 1.14.2, see Classic.lua
 -- Native data sources: structured combat events from client mods instead of
 -- matching localized text patterns against every combat log chat line.
 --
@@ -399,3 +400,8 @@ parser:RegisterSource("nampower", {
     parser:SetScript("OnEvent", NampowerEvent)
   end,
 })
+
+-- On 1.14.2 the first source is the client's own combat log.
+if CLASSIC_CLIENT then
+  parser.source_labels.classicapi = "Combat Log"
+end

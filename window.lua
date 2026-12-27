@@ -1,3 +1,4 @@
+if ShaguDPS_Classic then setfenv(1, ShaguDPS_Classic) end   -- 1.14.2, see Classic.lua
 -- check for expansion
 local tbc = ShaguDPS.expansion() == "tbc" and true or nil
 
@@ -88,10 +89,9 @@ local function ctime(unitdata)
   return fight_time or unitdata["_ctime"]
 end
 
--- title row: two icons left, three right, so the two text buttons sit a bit
--- left of the center and the window needs this much width
-local MIN_WIDTH = 186
-local TITLE_SHIFT = -8.5
+-- title row: two icons and the two text buttons left, three icons right, so the
+-- window needs this much width
+local MIN_WIDTH = 200
 
 local function SetFightTime(segment, wconfig)
   if config.time_mode ~= 1 then
@@ -123,7 +123,7 @@ local classes = {
   SHAMAN = true, PRIEST = true, WARLOCK = true, PALADIN = true,
 }
 
--- Modern class palette for the retail bar preset, independent of other addons.
+-- Modern class palette for the Satin texture, independent of other addons.
 local modern_colors = {
   WARRIOR = {.78, .61, .43}, MAGE = {.25, .78, .92},
   ROGUE = {1, .96, .41}, DRUID = {1, .49, .04},
@@ -183,10 +183,12 @@ window.UpdateClassIcon = function(bar, class)
   elseif bar.classIcon then
     bar.classIcon:Hide()
   end
-  bar.textLeft:SetPoint("TOPLEFT", bar, "TOPLEFT", offset, 1)
+  bar.textLeft:SetPoint("LEFT", bar, "LEFT", offset, .5)
+  bar.nameLeft = offset
 end
 
--- Share measured column widths across the visible rows of one window.
+-- Share measured column widths across the visible rows of one window. A column
+-- that is empty in every row has no width and takes no space.
 window.AlignValueColumns = function(bars, count, widths)
   for i = 1, count do
     local bar = bars[i]
@@ -196,12 +198,115 @@ window.AlignValueColumns = function(bars, count, widths)
       for column = 3, 1, -1 do
         local text = columns[column]
         text:ClearAllPoints()
-        text:SetPoint("TOPRIGHT", bar, "TOPRIGHT", -offset, 1)
-        text:SetPoint("BOTTOMRIGHT", bar, "BOTTOMRIGHT", -offset, 0)
-        text:SetWidth(widths[column])
-        offset = offset + widths[column] + 6
+        text:SetPoint("RIGHT", bar, "RIGHT", -offset, .5)
+        if widths[column] > 0 then offset = offset + widths[column] + 6 end
       end
-      bar.textLeft:SetPoint("BOTTOMRIGHT", bar, "BOTTOMRIGHT", -offset, 0)
+      bar.nameRight = offset
+    end
+  end
+end
+
+-- names end before the numbers begin
+window.ClipNames = function(self, count)
+  local width = self:GetWidth() - 4
+  for i = 1, count do
+    local bar = self.bars[i]
+    if bar and bar:IsShown() and bar.label then
+      skin.Clip(bar.textLeft, bar.label, width - (bar.nameLeft or 5) - (bar.nameRight or 5))
+    end
+  end
+end
+
+-- Numbers change all the time. A column grows when it has to, but only gets narrower
+-- when that saves about two digits, so the texts don't shiver from side to side.
+window.HoldColumns = function(self, widths, reset)
+  local held = self.held or { 0, 0, 0 }
+  self.held = held
+  for column = 1, 3 do
+    local width = widths[column]
+    if not reset and width > 0 and held[column] > width and held[column] - width < config.font_size * 1.2 then
+      widths[column] = held[column]
+    end
+    held[column] = widths[column]
+  end
+end
+
+-- The title row: the mode and the segment share what the icons leave. When that is
+-- tight, the space around the names goes first, then the text gets a bit smaller, and
+-- only then a long name is cut.
+window.FitTitle = function(self, segment, mode, force)
+  local room = self:GetWidth() - 16 - 5 * self.btnAnnounce:GetWidth()
+  local key = room .. "|" .. segment .. "|" .. mode .. "|" .. config.font_size
+  if not force and self.titleKey == key then return end
+  self.titleKey = key
+
+  local a, b = self.btnSegment.caption, self.btnMode.caption
+  local size = skin.TextSize(b)
+  local wantA, wantB
+  while true do
+    for _, caption in pairs({ a, b }) do skin.Size(caption, size) end
+    a:SetText(segment)
+    b:SetText(mode)
+    wantA, wantB = math.ceil(a:GetStringWidth()), math.ceil(b:GetStringWidth())
+    if size <= 9 or math.min(wantA, size * 4.5) + wantB + 8 <= room then break end
+    size = size - 1
+  end
+
+  local space = math.max(4, math.min(12, (room - wantA - wantB) / 2))
+  local widthB = math.min(wantB + space, room - math.min(wantA + space, room * .4))
+  local widthA = math.min(wantA + space, room - widthB)
+  if widthA + widthB < room then
+    -- short names still get a button that is easy to hit
+    widthB = math.max(widthB, math.min(50, room - widthA))
+    widthA = math.max(widthA, math.min(50, room - widthB))
+  end
+  self.btnSegment:SetWidth(widthA)
+  self.btnMode:SetWidth(widthB)
+  skin.Clip(b, mode, widthB - 3)
+  local cut = skin.Clip(a, segment, widthA - 3)
+  self.btnSegment.tooltip[1] = cut and segment or "Select Segment"
+end
+
+-- Text below the title while there are no bars. It may use several lines, as many as
+-- fit in the window.
+window.SetHint = function(self, text)
+  local hint, room = self.hint, self:GetWidth() - 16
+  local bars = self.peek or config[self:GetID()].bars
+  local lines = math.floor((config.height * bars - 2) / (skin.TextSize(hint) * 1.2))
+  hint:SetWidth(0)
+  if lines <= 1 then
+    skin.Clip(hint, text, room)
+  else
+    -- words don't fill the lines completely
+    skin.Clip(hint, text, room * lines * .8)
+    hint:SetWidth(room)
+  end
+end
+
+-- Names need room for about ten letters, or less when nobody has a longer one. When
+-- large text or a narrow window leaves less, drop the per second values first and the
+-- percentages next.
+window.FitColumns = function(self, count, widths)
+  local longest, left = 0, 5
+  for i = 1, count do
+    local bar = self.bars[i]
+    if bar and bar:IsShown() and bar.label then
+      bar.textLeft:SetText(bar.label)
+      longest = math.max(longest, bar.textLeft:GetStringWidth())
+      left = math.max(left, bar.nameLeft or 5)
+    end
+  end
+  local room = self:GetWidth() - 4 - left - 5 - math.min(longest, config.font_size * 7)
+  for column = 1, 3 do
+    if widths[column] > 0 then room = room - widths[column] - 6 end
+  end
+  for column, field in ipairs({ false, "textRate", "textPercent" }) do
+    if field and room < 0 and widths[column] > 0 then
+      room = room + widths[column] + 6
+      widths[column] = 0
+      for i = 1, count do
+        if self.bars[i] then self.bars[i][field]:SetText("") end
+      end
     end
   end
 end
@@ -404,6 +509,18 @@ local function OpenMenu(self, names, anchor, panel)
   end
 end
 
+-- entries of a menu are as wide as its longest name
+window.FitMenus = function(self)
+  local widest = { segment = 50, view = 68 }
+  for name, entry in pairs(menubuttons) do
+    local kind = entry[4] == "segment" and "segment" or "view"
+    widest[kind] = math.max(widest[kind], self["btn" .. name].caption:GetStringWidth() + 12)
+  end
+  for name, entry in pairs(menubuttons) do
+    self["btn" .. name]:SetWidth(entry[4] == "segment" and widest.segment or widest.view)
+  end
+end
+
 local function CloseMenus(self)
   for name in pairs(menubuttons) do self["btn" .. name]:Hide() end
 end
@@ -492,7 +609,7 @@ end
 
 -- Shared, display-only caches. Weak keys let discarded fight tables expire.
 local displayCaches = setmetatable({}, {__mode = "k"})
-local paintOptions = {"height", "spacing", "texture", "class_icons", "pastel", "merge_pets", "time_mode", "backdrop", "theme"}
+local paintOptions = {"height", "spacing", "font_size", "texture", "class_icons", "pastel", "merge_pets", "time_mode", "backdrop", "theme", "show_dps", "show_tps", "show_percent"}
 window.DisplaySnapshot = function(t, order)
   local modes = displayCaches[t]
   if not modes then modes = {}; displayCaches[t] = modes end
@@ -544,7 +661,7 @@ window.PaintUnchanged = function(self, cache, duration, force, report)
   local same = not force and not report and wc.view ~= 5 and state and
     state.cache == cache and state.revision == cache.revision and
     state.duration == duration and state.scroll == self.scroll and
-    state.view == wc.view and state.bars == wc.bars and
+    state.view == wc.view and state.bars == (self.peek or wc.bars) and
     state.direction == wc.dispels_received and state.width == self:GetWidth() and state.height == self:GetHeight()
   state = state or {}; self.paintState = state
   for _, key in pairs(paintOptions) do
@@ -552,7 +669,7 @@ window.PaintUnchanged = function(self, cache, duration, force, report)
     state["option_" .. key] = config[key]
   end
   state.cache, state.revision, state.duration = cache, cache.revision, duration
-  state.scroll, state.view, state.bars = self.scroll, wc.view, wc.bars
+  state.scroll, state.view, state.bars = self.scroll, wc.view, self.peek or wc.bars
   state.direction, state.width, state.height = wc.dispels_received, self:GetWidth(), self:GetHeight()
   return same and true or false
 end
@@ -717,6 +834,7 @@ local function barTooltipHide()
 end
 
 local function barScrollWheel()
+  if this.peek then return end
   this.scroll = arg1 > 0 and this.scroll - 1 or this.scroll
   this.scroll = arg1 < 0 and this.scroll + 1 or this.scroll
 
@@ -786,31 +904,28 @@ local function CreateBar(parent, i, background)
   parent.bars[i].lowerBar:SetFrameLevel(2)
 
   parent.bars[i].textLeft = parent.bars[i].textLeft or parent.bars[i]:CreateFontString("Status", "OVERLAY", "GameFontNormal")
-  parent.bars[i].textLeft:SetFont(STANDARD_TEXT_FONT, 10, "THINOUTLINE")
   parent.bars[i].textLeft:SetJustifyH("LEFT")
   parent.bars[i].textLeft:SetFontObject(GameFontWhite)
+  skin.BarFont(parent.bars[i].textLeft)
   parent.bars[i].textLeft:SetParent(parent.bars[i])
   parent.bars[i].textLeft:ClearAllPoints()
-  parent.bars[i].textLeft:SetPoint("TOPLEFT", parent.bars[i], "TOPLEFT", 5, 1)
-  parent.bars[i].textLeft:SetPoint("BOTTOMRIGHT", parent.bars[i], "BOTTOMRIGHT", -5, 0)
+  parent.bars[i].textLeft:SetPoint("LEFT", parent.bars[i], "LEFT", 5, .5)
 
   parent.bars[i].textRight = parent.bars[i].textRight or parent.bars[i]:CreateFontString("Status", "OVERLAY", "GameFontNormal")
-  parent.bars[i].textRight:SetFont(STANDARD_TEXT_FONT, 10, "THINOUTLINE")
   parent.bars[i].textRight:SetJustifyH("RIGHT")
   parent.bars[i].textRight:SetFontObject(GameFontWhite)
+  skin.BarFont(parent.bars[i].textRight)
   parent.bars[i].textRight:SetParent(parent.bars[i])
   parent.bars[i].textRight:ClearAllPoints()
-  parent.bars[i].textRight:SetPoint("TOPLEFT", parent.bars[i], "TOPLEFT", 5, 1)
-  parent.bars[i].textRight:SetPoint("BOTTOMRIGHT", parent.bars[i], "BOTTOMRIGHT", -5, 0)
+  parent.bars[i].textRight:SetPoint("RIGHT", parent.bars[i], "RIGHT", -5, .5)
 
   for _, field in pairs({"textRate", "textPercent"}) do
     local bar = parent.bars[i]
     bar[field] = bar[field] or bar:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-    bar[field]:SetFont(STANDARD_TEXT_FONT, 10, "THINOUTLINE")
     bar[field]:SetFontObject(GameFontWhite)
+    skin.BarFont(bar[field])
     bar[field]:SetJustifyH("RIGHT")
     if ShaguDPS.classic then
-      skin.Font(bar[field], math.max(8, math.min(13, config.height - 4)))
       bar[field]:SetTextColor(1, 1, 1)
     end
   end
@@ -818,9 +933,6 @@ local function CreateBar(parent, i, background)
   -- classic: shadowed text, a dark track behind the bar and a hover glow
   local bar = parent.bars[i]
   if ShaguDPS.classic then
-    local size = math.max(8, math.min(13, config.height - 4))
-    skin.Font(bar.textLeft, size)
-    skin.Font(bar.textRight, size)
     bar.textLeft:SetTextColor(1, 1, 1)
     bar.textRight:SetTextColor(1, 1, 1)
 
@@ -1038,6 +1150,8 @@ local function Refresh(self, force, report)
   -- assign shortcuts
   local buttons = self.buttons
   local wid = self:GetID()
+  -- rows to show; the hook on the title bar shows more for a moment
+  local bars = self.peek or config[wid].bars or 8
 
   -- DPS and HPS windows of older versions become Damage and Heal
   local view = config[wid].view
@@ -1074,7 +1188,15 @@ local function Refresh(self, force, report)
     end
 
     -- update backdrop borders
-    if config.backdrop == 1 and ShaguDPS.classic then
+    -- the strip behind the title goes with the backdrop
+    if config.backdrop == 1 and not ShaguDPS.pixel then self.title:Show() else self.title:Hide() end
+
+    if config.backdrop == 1 and ShaguDPS.pixel then
+      self:SetBackdrop(skin.backdrop_pixel)
+      self:SetBackdropColor(0, 0, 0, .8)
+      self:SetBackdropBorderColor(.2, .2, .2, 1)
+      self.border:SetBackdrop(nil)
+    elseif config.backdrop == 1 and ShaguDPS.classic then
       local c = skin.colors
       self:SetBackdrop(skin.backdrop_window)
       self:SetBackdropColor(c.bg[1], c.bg[2], c.bg[3], .9)
@@ -1096,8 +1218,6 @@ local function Refresh(self, force, report)
 
     -- update panel button appearance
     self["btn" .. template.button].caption:SetTextColor(1,.9,0,1)
-    self.btnMode.caption:SetText(template.button)
-    self.btnMode:SetWidth(math.max(50, self.btnMode.caption:GetStringWidth() + 12))
     if config[wid].view == 6 then
       self[config[wid].dispels_received == 1 and "btnReceived" or "btnDone"].caption:SetTextColor(1,.9,0,1)
     end
@@ -1115,20 +1235,24 @@ local function Refresh(self, force, report)
       local saved = ShaguDPS.fights:Get(config[wid].fight)
       self[saved.kill and "btnFights" or "btnWipes"].caption:SetTextColor(1,.9,0,1)
     end
-    self.btnSegment.caption:SetText(SegmentName(config[wid]))
 
     -- lock icon of the title row
     if self.btnLock then
-      local locked = config.lock == 1
+      local locked = window.IsLocked(wid)
       self.btnLock.tex:SetTexture("Interface\\AddOns\\ShaguDPS\\img\\" .. (locked and "lock" or "unlock"))
       self.btnLock.tooltip = {
-        locked and "Unlock Windows" or "Lock Windows",
-        locked and "|cffffffffAllow moving and resizing" or "|cffffffffPrevent moving and resizing",
+        locked and "Unlock Window" or "Lock Window",
+        { "|cffffffffClick", "|cffaaaaaa" .. (locked and "Allow moving and resizing" or "Prevent moving and resizing") },
+        { "|cffffffffShift-Click", "|cffaaaaaaDo this for all windows" },
       }
     end
 
+    -- every bar gets the new looks, also the ones that are empty right now
+    for i in pairs(self.bars) do CreateBar(self, i) end
+    window.FitMenus(self)
+
     self:SetWidth(math.max(MIN_WIDTH, config[wid].width or MIN_WIDTH))
-    self:SetHeight(config.height * (config[wid].bars or 8) + 22 + (config[wid].bars == 0 and 2 or 3))
+    self:SetHeight(config.height * bars + 22 + (bars == 0 and 2 or 3))
   end
 
   -- hidden windows catch up when they are shown again
@@ -1154,44 +1278,24 @@ local function Refresh(self, force, report)
   end
 
   -- threat has no segments: the segment button names the target instead
+  local caption = SegmentName(config[wid])
   if config[wid].view == 5 then
-    local target = ShaguDPS.threat and ShaguDPS.threat.target
-    self.btnSegment.caption:SetText(ShaguDPS.testMode and "Test Target" or target or "No Target")
-    -- Size to the target text and center the two buttons as one title group.
-    -- Leave room for the icons at both ends of the title bar.
-    local width = math.min(math.max(50, self.btnSegment.caption:GetStringWidth() + 12), math.max(50, self:GetWidth() - 170))
-    self.btnSegment:SetWidth(width)
-    self.btnSegment:ClearAllPoints()
-    self.btnSegment:SetPoint("RIGHT", self.title, "CENTER", (width - 1 - self.btnMode:GetWidth()) / 2, 0)
-  else
-    self.btnSegment:SetWidth(50)
-    self.btnSegment:ClearAllPoints()
-    self.btnSegment:SetPoint("RIGHT", self.title, "CENTER", TITLE_SHIFT + (49 - self.btnMode:GetWidth()) / 2, 0)
-    if not force and self.lastview == 5 then
-      self.btnSegment.caption:SetText(SegmentName(config[wid]))
-    end
+    caption = ShaguDPS.testMode and "Test Target" or ShaguDPS.threat and ShaguDPS.threat.target or "No Target"
+  elseif config[wid].view == 6 then
+    caption = (config[wid].dispels_received == 1 and "Received: " or "Done: ") .. caption
   end
-  if config[wid].view == 6 then
-    self.btnSegment:SetWidth(90)
-    self.btnSegment.caption:SetText((config[wid].dispels_received == 1 and "Received: " or "Done: ") .. SegmentName(config[wid]))
-  elseif self.lastview == 6 then
-    self.btnSegment.caption:SetText(SegmentName(config[wid]))
-  end
-  self.btnMode:ClearAllPoints()
-  self.btnMode:SetPoint("LEFT", self.btnSegment, "RIGHT", 1, 0)
-  self.lastview = config[wid].view
+  window.FitTitle(self, caption, template.button, force)
 
   -- hint while the list is empty
   if template.setting and not next(self.segment) then
     self.hint = self.hint or self:CreateFontString(nil, "OVERLAY", "GameFontDisable")
     self.hint:SetPoint("TOPLEFT", self, "TOPLEFT", 8, -26)
-    self.hint:SetPoint("TOPRIGHT", self, "TOPRIGHT", -8, -26)
     self.hint:SetJustifyH("LEFT")
-    self.hint:SetFont(STANDARD_TEXT_FONT, 10)
+    skin.Text(self.hint, 10)
     if template.empty then
-      self.hint:SetText(window.ViewStatus(template, config[wid], fight) or template.empty)
+      window.SetHint(self, window.ViewStatus(template, config[wid], fight) or template.empty)
     else
-      self.hint:SetText(ShaguDPS.threat:GetStatus())
+      window.SetHint(self, ShaguDPS.threat:GetStatus())
     end
     self.hint:Show()
   elseif self.hint then
@@ -1238,10 +1342,10 @@ local function Refresh(self, force, report)
     keys, count = cache.keys, cache.count
   end
   local first = self.scroll + 1
-  local last = math.min(count, self.scroll + (config[wid].bars or 8))
+  local last = math.min(count, self.scroll + bars)
   if report then first, last = 1, math.min(count, math.max(last, 10)) end
 
-  local columnWidths = {1, 1, 1}
+  local columnWidths = {0, 0, 0}
   local smoothTarget
   if config[wid].view == 5 then
     smoothTarget = UnitGUID and UnitGUID("target") or UnitName("target")
@@ -1260,8 +1364,8 @@ local function Refresh(self, force, report)
 
     local a = template.bar_string_params
     local bar = i - self.scroll
-    if bar >= 1 and bar <= (config[wid].bars or 8) then
-      self.bars[bar] = not force and self.bars[bar] or CreateBar(self, bar)
+    if bar >= 1 and bar <= bars then
+      self.bars[bar] = self.bars[bar] or CreateBar(self, bar)
 
       -- attach unit and titles to bar
       self.bars[bar].title = self.values.name
@@ -1280,18 +1384,23 @@ local function Refresh(self, force, report)
       end
 
       self.bars[bar]:SetStatusBarColor(self.values.color.r, self.values.color.g, self.values.color.b, 1)
-      self.bars[bar].textLeft:SetText(i .. ". " .. self.values.name)
+      self.bars[bar].label = i .. ". " .. self.values.name
       window.UpdateClassIcon(self.bars[bar], self.values.class)
 
       local row = self.bars[bar]
+      local view = config[wid].view
+      local showRate = (view == 5 and config.show_tps == 1) or (view ~= 5 and config.show_dps == 1)
+      local showPct = config.show_percent == 1
+
       row.textRight:SetText(self.values[a[1]])
-      local rate = template.rate and "(" .. self.values[a[2]] .. " " .. template.rate .. ")" or ""
-      if unitdata._pull then rate = unitdata._left and "(+" .. short(unitdata._left) .. ")" or "" end
+      local rate = (template.rate and showRate) and "(" .. self.values[a[2]] .. " " .. template.rate .. ")" or ""
+      if unitdata._pull then rate = (unitdata._left and showRate) and "(+" .. short(unitdata._left) .. ")" or "" end
       row.textRate:SetText(rate)
       local percentage = unitdata._pull and self.values.threat_perc or self.values[a[3]]
-      row.textPercent:SetText("[" .. percentage .. "%]")
+      row.textPercent:SetText(showPct and ("[" .. percentage .. "%]") or "")
       for column, field in pairs({"textRight", "textRate", "textPercent"}) do
-        columnWidths[column] = math.max(columnWidths[column], math.ceil(row[field]:GetStringWidth()) + 1)
+        local w = math.ceil(row[field]:GetStringWidth())
+        if w > 0 then columnWidths[column] = math.max(columnWidths[column], w + 1) end
       end
 
       self.bars[bar]:Show()
@@ -1310,7 +1419,10 @@ local function Refresh(self, force, report)
       announce(i .. ". " .. self.values.name .. " " .. chat)
     end
   end
-  window.AlignValueColumns(self.bars, config[wid].bars or 8, columnWidths)
+  window.HoldColumns(self, columnWidths, force)
+  window.FitColumns(self, bars, columnWidths)
+  window.AlignValueColumns(self.bars, bars, columnWidths)
+  window.ClipNames(self, bars)
 end
 
 local function Resize(self)
@@ -1320,10 +1432,446 @@ local function Resize(self)
   local bars = (height - 22) / config.height
   bars = math.floor(bars)
 
+  local changed = config[wid].width ~= width or config[wid].bars ~= bars
   config[wid].width = width
-  if config[wid].bars ~= bars then
-    config[wid].bars = bars
-    self:Refresh()
+  config[wid].bars = bars
+  -- the title and the columns follow the width right away
+  if changed then self:Refresh() end
+  return changed, width, height
+end
+
+-- docked windows follow while this one is resized
+local function ResizeDocked(self)
+  local changed, width, height = self:Resize()
+  if self.sizedHeight == height and not changed then return end
+  self.sizedHeight = height
+  window.ShareSize(self:GetID())
+  window.EachDocked(self:GetID(), function(i)
+    if not window[i] then return end
+    window[i]:SetWidth(width)
+    window[i]:SetHeight(height)
+    window[i]:Refresh()
+  end)
+end
+
+-------------------------------------------------------------------------------
+-- locks and docking
+--
+-- config[wid].locked is each window's own lock. config[wid].snap = { to, side }
+-- docks a window to another one: it hangs from that window, so it moves along,
+-- and all docked windows keep the same size.
+-------------------------------------------------------------------------------
+
+local SNAP_RANGE = 16
+local opposite = { LEFT = "RIGHT", RIGHT = "LEFT", TOP = "BOTTOM", BOTTOM = "TOP" }
+
+window.IsLocked = function(wid)
+  return config[wid] and config[wid].locked == 1
+end
+
+-- config.lock tells if all of them are locked, for the settings and old versions
+window.SyncLocks = function()
+  local all = 1
+  for i = 1, 10 do
+    if config[i] and config[i].locked ~= 1 then all = 0 end
+  end
+  config.lock = all
+  local check = ShaguDPS.settings.checks and ShaguDPS.settings.checks.lock
+  if check then check:SetChecked(all == 1) end
+end
+
+window.LockAll = function(locked)
+  for i = 1, 10 do
+    if config[i] then config[i].locked = locked end
+  end
+  window.SyncLocks()
+end
+
+-- does this window hang from the other one, directly or through others?
+local function HangsFrom(wid, other)
+  for _ = 1, 10 do
+    local snap = config[wid] and config[wid].snap
+    if not snap then return nil end
+    if snap.to == other then return true end
+    wid = snap.to
+  end
+  return true
+end
+
+local function SideTaken(wid, side, ignore)
+  local snap = config[wid].snap
+  if snap and opposite[snap.side] == side then return true end
+  for i = 1, 10 do
+    local other = config[i] and i ~= ignore and config[i].snap
+    if other and other.to == wid and other.side == side then return true end
+  end
+end
+
+local function SavePosition(frame)
+  local x, y = frame:GetCenter()
+  if not x then return end
+  if ShaguDPS.pixel and frame:GetLeft() and frame:GetTop() then
+    x = x + skin.Round(frame:GetLeft()) - frame:GetLeft()
+    y = y + skin.Round(frame:GetTop()) - frame:GetTop()
+  end
+  config[frame:GetID()].pos = { x, y }
+end
+
+local function Hang(frame, target, side)
+  -- thin borders share one line; the others stand side by side
+  local gap = ShaguDPS.pixel and config.backdrop == 1 and -skin.pixel or 0
+  frame:ClearAllPoints()
+  if side == "RIGHT" then
+    frame:SetPoint("TOPLEFT", target, "TOPRIGHT", gap, 0)
+  elseif side == "LEFT" then
+    frame:SetPoint("TOPRIGHT", target, "TOPLEFT", -gap, 0)
+  elseif side == "BOTTOM" then
+    frame:SetPoint("TOPLEFT", target, "BOTTOMLEFT", 0, -gap)
+  else
+    frame:SetPoint("BOTTOMLEFT", target, "TOPLEFT", 0, gap)
+  end
+end
+
+-- Go through everything docked to a window, near or far. "visit" gets the next
+-- window, the one before it, and the side it is on.
+local function EachDocked(wid, visit)
+  local done = { [wid] = true }
+  for _ = 1, 10 do
+    for i = 1, 10 do
+      local snap = config[i] and config[i].snap
+      if snap and config[snap.to] then
+        if done[snap.to] and not done[i] then
+          done[i] = true
+          visit(i, snap.to, snap.side)
+        elseif done[i] and not done[snap.to] then
+          done[snap.to] = true
+          visit(snap.to, i, opposite[snap.side])
+        end
+      end
+    end
+  end
+end
+
+-- Hang every docked window on its neighbour. While one of them is resized, all
+-- others hang from that one instead, so its corner stays under the mouse.
+local sizing
+window.Arrange = function()
+  for i = 1, 10 do
+    local snap = config[i] and config[i].snap
+    if snap and window[i] then
+      if not window[snap.to] or not config[snap.to] or not opposite[snap.side] or HangsFrom(snap.to, i) then
+        config[i].snap = nil
+      end
+    end
+  end
+
+  if sizing then
+    EachDocked(sizing, function(i) if window[i] then window[i]:ClearAllPoints() end end)
+    EachDocked(sizing, function(i, to, side) if window[i] and window[to] then Hang(window[i], window[to], side) end end)
+    return
+  end
+
+  -- let go of all of them first: two windows may never hang from each other
+  for i = 1, 10 do
+    if window[i] and config[i] and config[i].snap then window[i]:ClearAllPoints() end
+  end
+  for i = 1, 10 do
+    local snap = window[i] and config[i] and config[i].snap
+    if snap then Hang(window[i], window[snap.to], snap.side) end
+  end
+end
+
+-- docked windows all have the size of this one
+local function ShareSize(wid)
+  EachDocked(wid, function(i)
+    config[i].width, config[i].bars = config[wid].width, config[wid].bars
+  end)
+end
+
+window.ShareSize, window.EachDocked = ShareSize, EachDocked
+
+-- docks saved by an older version can still differ in size
+window.MatchSizes = function()
+  for i = 1, 10 do
+    if config[i] and not config[i].snap then ShareSize(i) end
+  end
+end
+
+local function PinTopLeft(frame)
+  local left, top = frame:GetLeft(), frame:GetTop()
+  if not left then return end
+  frame:ClearAllPoints()
+  frame:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", left, top)
+end
+
+-- the closest free side of another window within reach of a dragged one
+local function FindSnap(frame)
+  if config.snap ~= 1 or IsShiftKeyDown() then return end
+  local wid, best, to, side = frame:GetID(), SNAP_RANGE, nil, nil
+  local left, right, top, bottom = frame:GetLeft(), frame:GetRight(), frame:GetTop(), frame:GetBottom()
+  if not left then return end
+
+  local function Try(i, name, distance, overlap)
+    distance = math.abs(distance)
+    -- both sides must be free: the other window's, and the one we dock with
+    if overlap and distance < best and not SideTaken(i, name, wid) and not SideTaken(wid, opposite[name]) then best, to, side = distance, i, name end
+  end
+
+  for i = 1, 10 do
+    local other = window[i]
+    if other and i ~= wid and config[i] and other:IsVisible() and not HangsFrom(i, wid) then
+      local l, r, t, b = other:GetLeft(), other:GetRight(), other:GetTop(), other:GetBottom()
+      if l then
+        local beside, above = top > b and bottom < t, right > l and left < r
+        Try(i, "RIGHT", left - r, beside)
+        Try(i, "LEFT", right - l, beside)
+        Try(i, "BOTTOM", top - b, above)
+        Try(i, "TOP", bottom - t, above)
+      end
+    end
+  end
+  return to, side
+end
+
+-- a gold line where the dragged window will dock
+local snapHint
+local function ShowSnapHint(to, side)
+  if not to then
+    if snapHint then snapHint:Hide() end
+    return
+  end
+  if not snapHint then
+    snapHint = CreateFrame("Frame", nil, UIParent)
+    snapHint:SetFrameStrata("HIGH")
+    snapHint.tex = snapHint:CreateTexture(nil, "OVERLAY")
+    snapHint.tex:SetTexture("Interface\\BUTTONS\\WHITE8X8")
+    snapHint.tex:SetVertexColor(1, .8, 0, .9)
+    snapHint.tex:SetAllPoints(snapHint)
+  end
+  local target = window[to]
+  snapHint:ClearAllPoints()
+  if side == "LEFT" or side == "RIGHT" then
+    snapHint:SetWidth(3)
+    snapHint:SetPoint("TOP" .. side, target, "TOP" .. side, 0, 0)
+    snapHint:SetPoint("BOTTOM" .. side, target, "BOTTOM" .. side, 0, 0)
+  else
+    snapHint:SetHeight(3)
+    snapHint:SetPoint(side .. "LEFT", target, side .. "LEFT", 0, 0)
+    snapHint:SetPoint(side .. "RIGHT", target, side .. "RIGHT", 0, 0)
+  end
+  snapHint:Show()
+end
+
+-- positions of all windows, so an undocked one stays where it was
+local function SavePositions()
+  for i = 1, 10 do
+    if window[i] and config[i] then SavePosition(window[i]) end
+  end
+end
+
+local function Dock(wid, to, side)
+  config[wid].snap = { to = to, side = side }
+  ShareSize(to)
+  window.Refresh(true)
+  SavePositions()
+end
+
+window.StartResize = function(frame)
+  sizing = frame:GetID()
+  PinTopLeft(frame)
+  window.Arrange()
+  frame.sizing = true
+  frame:StartSizing("BOTTOMRIGHT")
+end
+
+window.StopResize = function(frame)
+  frame:Resize()
+  frame.sizing, frame.sizedHeight = nil, nil
+  frame:StopMovingOrSizing()
+  PinTopLeft(frame)
+  ShareSize(frame:GetID())
+  window.Refresh(true)
+  SavePositions()
+  -- back to hanging from the window they were docked to
+  sizing = nil
+  for i = 1, 10 do
+    if window[i] and config[i] and not config[i].snap then window[i].LoadPosition() end
+  end
+  window.Arrange()
+end
+
+-------------------------------------------------------------------------------
+-- the hook: drag it up from the title bar to see more of the list, let go and the
+-- window is as it was. Nothing is saved, so it works on locked windows too.
+-------------------------------------------------------------------------------
+
+local function CountRows(frame)
+  local count = 0
+  for _ in pairs(frame.segment or {}) do count = count + 1 end
+  return count
+end
+
+local function CursorPosition(frame)
+  local x, y = GetCursorPosition()
+  local scale = frame:GetEffectiveScale()
+  return x / scale, y / scale
+end
+
+-- show the hook while the mouse is near the title and rows are out of sight
+window.UpdateHook = function(frame)
+  if frame.peek then return end
+  local show
+  local left = frame:GetLeft()
+  if left and not frame.dragging and not frame.sizing and not frame.btnCurrent:IsShown() and not frame.btnDamage:IsShown() then
+    local x, y = CursorPosition(frame)
+    local top = frame:GetTop()
+    if x >= left and x <= frame:GetRight() and y >= top - 22 and y <= top + 14 then
+      local wconfig = config[frame:GetID()]
+      local count = CountRows(frame)
+      -- the threat list only holds the rows we asked for, so a full one may have more
+      show = count > wconfig.bars or (wconfig.view == 5 and count > 0 and count >= wconfig.bars)
+    end
+  end
+  if show then frame.hook:Show() else frame.hook:Hide() end
+end
+
+window.StartPeek = function(frame)
+  if frame.peek or not frame:GetLeft() then return end
+  local _, y = CursorPosition(frame)
+  frame.peek = config[frame:GetID()].bars
+  frame.peekFrom, frame.peekBottom = y - frame:GetTop(), frame:GetBottom()
+  frame.peekScroll, frame.scroll = frame.scroll, 0
+
+  -- everything stays in place, only this window grows, from its bottom edge
+  for i = 1, 10 do
+    if window[i] and window[i] ~= frame then PinTopLeft(window[i]) end
+  end
+  local left = frame:GetLeft()
+  frame:ClearAllPoints()
+  frame:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", left, frame.peekBottom)
+  frame:Refresh()
+end
+
+window.Peek = function(frame)
+  local _, y = CursorPosition(frame)
+  local lowest = config.height * config[frame:GetID()].bars + 25
+  local all = config.height * CountRows(frame) + 25
+  local screen = (UIParent:GetTop() or 768) - frame.peekBottom
+
+  -- the top edge glides with the mouse, and a row shows as soon as it fits; past
+  -- the last player there is nothing more to see
+  local height = math.max(lowest, math.min(y - frame.peekFrom - frame.peekBottom, all, screen))
+  if height == frame.peekHeight then return end
+  frame.peekHeight = height
+  frame:SetHeight(height)
+
+  local rows = math.floor((height - 25) / config.height + .01)
+  if rows ~= frame.peek then
+    frame.peek = rows
+    frame:Refresh()
+  end
+
+  -- a window above this one would shine through
+  local left, right, top = frame:GetLeft(), frame:GetRight(), frame:GetTop()
+  for i = 1, 10 do
+    local other = window[i]
+    if other and other ~= frame and other:GetLeft() then
+      local covered = other:GetBottom() < top - 2 and other:GetBottom() > frame.peekBottom + 2
+        and other:GetRight() > left + 2 and other:GetLeft() < right - 2
+      other:SetAlpha(covered and 0 or 1)
+    end
+  end
+end
+
+window.StopPeek = function(frame)
+  if not frame.peek then return end
+  frame.peek, frame.peekHeight = nil, nil
+  frame.scroll = frame.peekScroll or 0
+  for i = 1, 10 do
+    if window[i] then window[i]:SetAlpha(1) end
+  end
+  frame:Refresh(true)
+  for i = 1, 10 do
+    if window[i] and config[i] and not config[i].snap then window[i].LoadPosition() end
+  end
+  window.Arrange()
+end
+
+window.CreateHook = function(frame)
+  local hook = CreateFrame("Button", nil, frame)
+  frame.hook = hook
+  hook:SetFrameStrata("HIGH")
+  hook:SetWidth(44)
+  hook:SetHeight(12)
+  hook:SetPoint("BOTTOM", frame, "TOP", 0, -1)
+  if ShaguDPS.pixel then
+    skin.Box(hook, .95)
+  else
+    hook:SetBackdrop(backdrop)
+    hook:SetBackdropColor(.1, .1, .1, 1)
+    hook:SetBackdropBorderColor(.4, .4, .4, 1)
+  end
+  hook.lines = {}
+  for i = 1, 2 do
+    local line = hook:CreateTexture(nil, "OVERLAY")
+    line:SetTexture("Interface\\BUTTONS\\WHITE8X8")
+    line:SetVertexColor(.7, .7, .7, 1)
+    line:SetWidth(18)
+    line:SetHeight(1)
+    line:SetPoint("CENTER", hook, "CENTER", 0, i == 1 and 1.5 or -1.5)
+    hook.lines[i] = line
+  end
+  local function Paint(gold)
+    for _, line in ipairs(hook.lines) do
+      line:SetVertexColor(gold and 1 or .7, gold and .8 or .7, gold and 0 or .7, 1)
+    end
+  end
+  hook:SetScript("OnEnter", function()
+    Paint(true)
+    if frame.peek then return end
+    GameTooltip_SetDefaultAnchor(GameTooltip, hook)
+    GameTooltip:AddLine("Show More")
+    GameTooltip:AddLine("|cffffffffHold and drag up to see more players")
+    GameTooltip:Show()
+  end)
+  hook:SetScript("OnLeave", function()
+    if not frame.peek then Paint() end
+    GameTooltip:Hide()
+  end)
+  hook:SetScript("OnMouseDown", function()
+    GameTooltip:Hide()
+    window.StartPeek(frame)
+  end)
+  hook:SetScript("OnMouseUp", function()
+    window.StopPeek(frame)
+    Paint()
+  end)
+  -- the window was hidden while someone held the hook
+  hook:SetScript("OnHide", function() window.StopPeek(frame) end)
+  hook:Hide()
+end
+
+-- a new window docks to the last one, on a side with room for it
+local function DockNew(wid)
+  if config.snap ~= 1 then return end
+  local to
+  for i = 1, 10 do
+    if i ~= wid and window[i] and config[i] then to = i end
+  end
+  local target = to and window[to]
+  if not target or not target:GetLeft() then return end
+  local width, height = target:GetWidth(), target:GetHeight()
+  local room = {
+    { "BOTTOM", target:GetBottom() - height },
+    { "LEFT", target:GetLeft() - width },
+    { "RIGHT", (UIParent:GetRight() or 0) - target:GetRight() - width },
+    { "TOP", (UIParent:GetTop() or 0) - target:GetTop() - height },
+  }
+  for _, side in ipairs(room) do
+    if side[2] >= 0 and not SideTaken(to, side[1], wid) then
+      config[wid].snap = { to = to, side = side[1] }
+      return ShareSize(to)
+    end
   end
 end
 
@@ -1362,14 +1910,26 @@ local function CreateWindow(wid)
   frame:RegisterForDrag("LeftButton")
   frame:SetMovable(true)
   frame:SetScript("OnDragStart", function()
-    if config.lock == 0 then
-      frame:StartMoving()
-    end
+    if window.IsLocked(frame:GetID()) then return end
+    -- windows docked to this one move along; this one comes loose
+    config[frame:GetID()].snap = nil
+    frame.dragging = true
+    frame:StartMoving()
   end)
 
   frame:SetScript("OnDragStop", function()
+    if not frame.dragging then return end
+    frame.dragging = nil
     frame:StopMovingOrSizing()
-    ShaguDPS_Config[frame:GetID()].pos = { frame:GetCenter() }
+    ShowSnapHint()
+    local to, side = FindSnap(frame)
+    if to then
+      Dock(frame:GetID(), to, side)
+    else
+      SavePosition(frame)
+      frame.LoadPosition()
+      SavePositions()
+    end
   end)
 
   frame:SetScript("OnMouseWheel", barScrollWheel)
@@ -1377,15 +1937,18 @@ local function CreateWindow(wid)
 
   frame:SetScript("OnUpdate", function()
     -- update config on resize
-    if this.sizing then
-      this:Resize()
-    end
+    if this.sizing then ResizeDocked(this) end
+
+    if this.dragging then ShowSnapHint(FindSnap(this)) end
+    if this.peek then window.Peek(this) end
 
     -- only check for updates every .2 seconds
     if ( this.tick or 1) > GetTime() then return else this.tick = GetTime() + .2 end
 
+    window.UpdateHook(this)
+
     -- check for resize button
-    if config.lock == 0 and MouseIsOver(this) then
+    if not window.IsLocked(this:GetID()) and MouseIsOver(this) then
       this.btnResize:SetAlpha(.5)
     else
       this.btnResize:SetAlpha(0)
@@ -1409,7 +1972,6 @@ local function CreateWindow(wid)
   frame.title:SetPoint("TOPRIGHT", -2, -2)
 
   frame.btnSegment = CreateFrame("Button", "ShaguDPSDamage", frame)
-  frame.btnSegment:SetPoint("RIGHT", frame.title, "CENTER", TITLE_SHIFT - .5, 0)
   frame.btnSegment:SetFrameStrata("MEDIUM")
   frame.btnSegment:SetHeight(16)
   frame.btnSegment:SetWidth(50)
@@ -1418,9 +1980,9 @@ local function CreateWindow(wid)
   frame.btnSegment:SetBackdropBorderColor(.4,.4,.4,1)
 
   frame.btnSegment.caption = frame.btnSegment:CreateFontString("ShaguDPSTitle", "OVERLAY", "GameFontWhite")
-  frame.btnSegment.caption:SetFont(STANDARD_TEXT_FONT, 9)
+  skin.Text(frame.btnSegment.caption, 9)
   frame.btnSegment.caption:SetText("Overall")
-  frame.btnSegment.caption:SetAllPoints()
+  skin.Center(frame.btnSegment.caption)
   frame.btnSegment.tooltip = { "Select Segment", "|cffffffffPick the fight to show" }
   frame.btnSegment:SetScript("OnEnter", btnEnter)
   frame.btnSegment:SetScript("OnLeave", btnLeave)
@@ -1435,7 +1997,7 @@ local function CreateWindow(wid)
   end)
 
   frame.btnMode = CreateFrame("Button", "ShaguDPSDamage", frame)
-  frame.btnMode:SetPoint("LEFT", frame.title, "CENTER", TITLE_SHIFT + .5, 0)
+  frame.btnMode:SetPoint("LEFT", frame.btnSegment, "RIGHT", 1, 0)
   frame.btnMode:SetFrameStrata("MEDIUM")
   frame.btnMode:SetHeight(16)
   frame.btnMode:SetWidth(50)
@@ -1444,9 +2006,9 @@ local function CreateWindow(wid)
   frame.btnMode:SetBackdropBorderColor(.4,.4,.4,1)
 
   frame.btnMode.caption = frame.btnMode:CreateFontString("ShaguDPSTitle", "OVERLAY", "GameFontWhite")
-  frame.btnMode.caption:SetFont(STANDARD_TEXT_FONT, 9)
+  skin.Text(frame.btnMode.caption, 9)
   frame.btnMode.caption:SetText("Mode: Damage")
-  frame.btnMode.caption:SetAllPoints()
+  skin.Center(frame.btnMode.caption)
   frame.btnMode.tooltip = { "Select Mode", "|cffffffffMore modes can be turned on in the settings" }
   frame.btnMode:SetScript("OnEnter", btnEnter)
   frame.btnMode:SetScript("OnLeave", btnLeave)
@@ -1474,9 +2036,9 @@ local function CreateWindow(wid)
     button:Hide()
 
     button.caption = button:CreateFontString("ShaguDPS"..name.."Title", "OVERLAY", "GameFontWhite")
-    button.caption:SetFont(STANDARD_TEXT_FONT, 9)
+    skin.Text(button.caption, 9)
     button.caption:SetText(name)
-    button.caption:SetAllPoints()
+    skin.Center(button.caption)
     button.tooltip = { template[2], template[3] }
     button:SetScript("OnEnter", btnEnter)
     button:SetScript("OnLeave", btnLeave)
@@ -1547,6 +2109,8 @@ local function CreateWindow(wid)
     "Settings",
     "|cffffffffShow Configuration Window"
   }
+
+  frame.btnSegment:SetPoint("LEFT", frame.btnSettings, "RIGHT", 2, 0)
 
   frame.btnSettings.tex = frame.btnSettings:CreateTexture()
   frame.btnSettings.tex:SetWidth(10)
@@ -1628,7 +2192,10 @@ local function CreateWindow(wid)
           }
 
           ShaguDPS.window[i] = CreateWindow(i)
+          DockNew(i)
+          window.SyncLocks()
           ShaguDPS.window.Refresh(true)
+          SavePositions()
           return
         end
       end
@@ -1642,9 +2209,18 @@ local function CreateWindow(wid)
 
     frame.btnWindow:SetScript("OnClick", function()
       local wid = frame:GetID()
+      -- windows docked to this one stay where they are
+      SavePositions()
+      for i = 1, 10 do
+        if config[i] and config[i].snap and config[i].snap.to == wid then
+          config[i].snap = nil
+          if window[i] then window[i].LoadPosition() end
+        end
+      end
       window[wid]:Hide()
       window[wid] = nil
       config[wid] = nil
+      window.SyncLocks()
       window.Refresh(true)
     end)
   end
@@ -1652,7 +2228,7 @@ local function CreateWindow(wid)
   frame.btnWindow:SetScript("OnEnter", btnEnter)
   frame.btnWindow:SetScript("OnLeave", btnLeave)
 
-  -- lock / unlock all windows
+  -- lock / unlock this window, or all of them
   frame.btnLock = CreateFrame("Button", nil, frame)
   frame.btnLock:SetPoint("RIGHT", frame.btnWindow, "LEFT", -1, 0)
   frame.btnLock:SetFrameStrata("MEDIUM")
@@ -1670,11 +2246,14 @@ local function CreateWindow(wid)
   frame.btnLock:SetScript("OnEnter", btnEnter)
   frame.btnLock:SetScript("OnLeave", btnLeave)
   frame.btnLock:SetScript("OnClick", function()
-    config.lock = config.lock == 1 and 0 or 1
+    local locked = window.IsLocked(frame:GetID()) and 0 or 1
+    if IsShiftKeyDown() then
+      window.LockAll(locked)
+    else
+      config[frame:GetID()].locked = locked
+      window.SyncLocks()
+    end
     window.Refresh(true)
-
-    local check = ShaguDPS.settings.checks and ShaguDPS.settings.checks.lock
-    if check then check:SetChecked(config.lock == 1) end
 
     -- show the new state right away while the mouse is still on it
     GameTooltip:Hide()
@@ -1713,12 +2292,11 @@ local function CreateWindow(wid)
         entry:SetPoint("TOPLEFT", list, "TOPLEFT", 6, -6 - (i - 1) * 14)
         entry:SetPoint("TOPRIGHT", list, "TOPRIGHT", -6, -6 - (i - 1) * 14)
         entry.caption = entry:CreateFontString(nil, "OVERLAY", "GameFontWhite")
-        entry.caption:SetFont(STANDARD_TEXT_FONT, 9)
+        skin.Text(entry.caption, 9)
         entry.caption:SetPoint("LEFT", entry, "LEFT", 2, 0)
-        entry.caption:SetPoint("RIGHT", entry, "RIGHT", -34, 0)
         entry.caption:SetJustifyH("LEFT")
         entry.time = entry:CreateFontString(nil, "OVERLAY", "GameFontWhite")
-        entry.time:SetFont(STANDARD_TEXT_FONT, 9)
+        skin.Text(entry.time, 9)
         entry.time:SetPoint("RIGHT", entry, "RIGHT", -2, 0)
         entry.time:SetJustifyH("RIGHT")
         if ShaguDPS.classic then
@@ -1761,6 +2339,14 @@ local function CreateWindow(wid)
       end
     end
 
+    -- as wide as the longest name with its time
+    local widest = 138
+    for i = 1, count do
+      local entry = list.entries[i]
+      widest = math.max(widest, entry.caption:GetStringWidth() + entry.time:GetStringWidth() + 14)
+    end
+    list:SetWidth(widest + 12)
+
     local height = count * 14 + 12
     list:SetHeight(height)
 
@@ -1770,7 +2356,7 @@ local function CreateWindow(wid)
     local bottom = self:GetTop() - TITLE_CENTER + button.offset + 10 - height
     local y = 2 + math.max(0, 4 - bottom)
     -- UIParent:GetWidth() ignores the UI scale, GetRight() doesn't
-    local right = self.btnSegment:GetCenter() + 25 + 4 + list:GetWidth()
+    local right = self.btnSegment:GetCenter() + button:GetWidth() / 2 + 4 + list:GetWidth()
     list:ClearAllPoints()
     if right > math.max(UIParent:GetRight() or 0, self:GetRight()) then
       list:SetPoint("TOPRIGHT", button, "TOPLEFT", -4, y)
@@ -1780,6 +2366,8 @@ local function CreateWindow(wid)
 
     if ShaguDPS.classic then
       skin.Panel(list)
+    elseif ShaguDPS.pixel then
+      skin.Box(list, .95)
     else
       list:SetBackdrop(backdrop)
       list:SetBackdropColor(.2,.2,.2,1)
@@ -1798,16 +2386,13 @@ local function CreateWindow(wid)
   frame.btnResize.tex:SetTexture("Interface\\AddOns\\ShaguDPS" .. (tbc and "-tbc" or "") .. "\\img\\resize")
   frame.btnResize:SetFrameLevel(50)
   frame.btnResize:SetScript("OnMouseDown", function()
-    if not this:GetParent().sizing and config.lock == 0 then
-      this:GetParent().sizing = true
-      this:GetParent():StartSizing()
+    if not this:GetParent().sizing and not window.IsLocked(frame:GetID()) then
+      window.StartResize(frame)
     end
   end)
 
   frame.btnResize:SetScript("OnMouseUp", function()
-    this:GetParent().sizing = nil
-    this:GetParent():StopMovingOrSizing()
-    this:GetParent():Refresh(true)
+    if frame.sizing then window.StopResize(frame) end
   end)
 
   frame.border = CreateFrame("Frame", "ShaguDPSBorder", frame)
@@ -1815,6 +2400,8 @@ local function CreateWindow(wid)
   frame.border:SetPoint("TOPLEFT", frame, "TOPLEFT", -1,1)
   frame.border:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", 1,-1)
   frame.border:SetFrameLevel(100)
+
+  window.CreateHook(frame)
 
   frame.bars = {}
   frame.values = {}
@@ -1828,6 +2415,7 @@ local function CreateWindow(wid)
   end)
 
   if ShaguDPS.classic then window.ApplyClassic(frame) end
+  if ShaguDPS.pixel then window.ApplyPixel(frame) end
 
   return frame
 end
@@ -1877,11 +2465,31 @@ window.ApplyClassic = function(frame)
   end
 end
 
+-- thin border theme: small boxed buttons, and menu entries that share their lines
+window.ApplyPixel = function(frame)
+  if frame.pixel then return end
+  frame.pixel = true
+  skin.Box(frame.hook, .95)
+
+  for _, name in ipairs({ "Announce", "Settings", "Reset", "Window", "Lock", "Segment", "Mode" }) do
+    local button = frame["btn" .. name]
+    button:SetHeight(14)
+    if button.tex then button:SetWidth(14) end
+    skin.Box(button)
+  end
+
+  for name in pairs(menubuttons) do
+    frame["btn" .. name]:SetHeight(14 + skin.pixel)
+    skin.Box(frame["btn" .. name], .95)
+  end
+end
+
 -- the theme is known once the saved variables are loaded
 window.ApplyTheme = function()
-  if not ShaguDPS.classic then return end
+  if ShaguDPS.pixel then skin.UsePixel() end
   for i=1,10 do
-    if window[i] then window.ApplyClassic(window[i]) end
+    if window[i] and ShaguDPS.classic then window.ApplyClassic(window[i]) end
+    if window[i] and ShaguDPS.pixel then window.ApplyPixel(window[i]) end
   end
 end
 
@@ -1896,6 +2504,7 @@ window.Refresh = function(force, report)
       window[i]:Refresh(force, report)
     end
   end
+  if force then window.Arrange() end
 end
 
 window.Refresh(true)

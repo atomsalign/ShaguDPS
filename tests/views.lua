@@ -178,7 +178,7 @@ local bar=bars('Taken')
 assert(bar.textLeft.text=='1. Tank' and bar.textRight.text=='500' and string.find(bar.textRate.text,'DTPS',1,true))
 run(bar,'OnEnter');assert(tooltip('Damage Taken=500') and tooltip('Ragnaros: Wrath of Ragnaros= 300 (60.0%)'))
 bar=bars('Targets')
-assert(bar.textLeft.text=='1. Ragnaros' and frame.bars[2].textLeft.text=='2. Son of Flame')
+assert(bar.textLeft.text=='1. Ragnaros' and frame.bars[2].label=='2. Son of Flame')
 run(bar,'OnEnter');assert(tooltip('Mage= 1000 (95.2%)'))
 config.merge_pets=0;frame:Refresh(true)
 assert(frame.bars[1].textLeft.text=='1. Ragnaros','an enemy is not taken for a pet')
@@ -288,7 +288,8 @@ ShaguDPS.threat.Alert=function(_,sound,flash) alert={sound,flash} end
 toggle('threat_sound',true);assert(alert[1]==1 and not alert[2])
 toggle('threat_flash',true);assert(alert[2]==1 and not alert[1])
 toggle('view_threat',true);pick('Threat')
-ShaguDPS.testMode=true;ShaguDPS.window.Refresh(true)
+-- wide enough for all three numbers next to the names
+config[1].width=260;ShaguDPS.testMode=true;ShaguDPS.window.Refresh(true)
 local left
 for _,bar in ipairs(frame.bars) do
  if bar.unit=='Pull Aggro' then

@@ -1,3 +1,4 @@
+if ShaguDPS_Classic then setfenv(1, ShaguDPS_Classic) end   -- 1.14.2, see Classic.lua
 -- Classic theme: the stock Blizzard look. Tooltip-style panels in a neutral
 -- dark fill with the silver border, gold titles, drop-shadow text instead of
 -- outlines, silver rules that fade out at the ends, quest-log hover glow and
@@ -40,11 +41,80 @@ skin.backdrop_dialog = {
   insets = { left = 11, right = 12, top = 12, bottom = 11 }
 }
 
+-- Text around the bars: titles, menus and settings. "size" is what it is with a
+-- text size of 11, and it follows that setting as far as the rows allow.
+local texts = {}
+local function ApplyText(fs, size, flags)
+  local offset = (ShaguDPS.config.font_size or 11) - 11
+  fs:SetFont(STANDARD_TEXT_FONT, math.max(8, math.min(math.max(size, 13), size + offset)), flags)
+end
+
+skin.Text = function(fs, size, flags)
+  local text = texts[fs]
+  if not text then
+    text = {}
+    texts[fs] = text
+  end
+  text.size, text.flags = size, flags or ""
+  ApplyText(fs, text.size, text.flags)
+end
+
+skin.UpdateTexts = function()
+  for fs, text in pairs(texts) do ApplyText(fs, text.size, text.flags) end
+end
+
+-- The game wraps or cuts a text that has a fixed width, and then also measures the
+-- cut one. So texts here get no width at all: they hang from one point, and "Clip"
+-- shortens the ones that are too long for their room.
+skin.Clip = function(fs, text, room)
+  fs:SetText(text)
+  if fs:GetStringWidth() <= room then return false end
+  local last = string.len(text)
+  while last > 0 do
+    -- never cut a letter of several bytes in half
+    local byte = string.byte(text, last)
+    last = last - 1
+    if byte < 128 or byte > 191 then
+      fs:SetText(string.gsub(string.sub(text, 1, last), "%s+$", "") .. "...")
+      if fs:GetStringWidth() <= room then return true end
+    end
+  end
+  fs:SetText("")
+  return true
+end
+
+-- the caption of a button, in its middle and on one line
+skin.Center = function(fs)
+  fs:ClearAllPoints()
+  fs:SetPoint("CENTER", 0, 0)
+end
+
+-- another size for now, until the texts are updated again
+skin.Size = function(fs, size)
+  fs:SetFont(STANDARD_TEXT_FONT, size, texts[fs] and texts[fs].flags or "")
+end
+
+-- the size that skin.Text gave a text
+skin.TextSize = function(fs)
+  local size = texts[fs] and texts[fs].size or 10
+  return math.max(8, math.min(math.max(size, 13), size + (ShaguDPS.config.font_size or 11) - 11))
+end
+
 -- stock font with the 1px drop shadow and no outline
 skin.Font = function(fs, size)
-  fs:SetFont(STANDARD_TEXT_FONT, size or 10, "")
+  skin.Text(fs, size or 10)
   fs:SetShadowColor(0, 0, 0, 1)
   fs:SetShadowOffset(1, -1)
+end
+
+-- text on the bars, in the chosen size, but not taller than a row: outlined, except in
+-- the classic theme, which has a shadow
+skin.BarFont = function(fs)
+  fs:SetFont(STANDARD_TEXT_FONT, math.min(ShaguDPS.config.font_size, math.max(8, ShaguDPS.config.height)), ShaguDPS.classic and "" or "OUTLINE")
+  if ShaguDPS.classic then
+    fs:SetShadowColor(0, 0, 0, 1)
+    fs:SetShadowOffset(1, -1)
+  end
 end
 
 -- tooltip-style panel in the neutral dark fill
@@ -223,4 +293,45 @@ skin.MenuEntry = function(button)
 
   button.hoverOn = function(self) self.glow:Show() end
   button.hoverOff = function(self) self.glow:Hide() end
+end
+
+-------------------------------------------------------------------------------
+-- Thin border theme: one pixel lines on near black, with pfUI's default colors
+-------------------------------------------------------------------------------
+
+local WHITE = "Interface\\BUTTONS\\WHITE8X8"
+
+skin.pixel = 1
+skin.backdrop_pixel = {
+  bgFile = WHITE, edgeFile = WHITE, tile = false, tileSize = 0, edgeSize = 1,
+  insets = { left = 0, right = 0, top = 0, bottom = 0 }
+}
+
+-- size of one screen pixel in UI units; two pixels on very high resolutions
+skin.UsePixel = function()
+  local height
+  if GetPhysicalScreenSize then
+    local _, h = GetPhysicalScreenSize()
+    height = h
+  elseif GetCVar then
+    local ok, resolution = pcall(GetCVar, "gxResolution")
+    local _, _, h = string.find(ok and resolution or "", "%d+x(%d+)")
+    height = tonumber(h)
+  end
+  local scale = UIParent:GetEffectiveScale()
+  if height and height > 0 and scale and scale > 0 then
+    skin.pixel = 768 / height / scale * (height > 1600 and 2 or 1)
+  end
+  skin.backdrop_pixel.edgeSize = skin.pixel
+end
+
+-- keep one pixel lines sharp: move a coordinate to the nearest screen pixel
+skin.Round = function(value)
+  return math.floor(value / skin.pixel + .5) * skin.pixel
+end
+
+skin.Box = function(frame, alpha, line)
+  frame:SetBackdrop(skin.backdrop_pixel)
+  frame:SetBackdropColor(0, 0, 0, alpha or .75)
+  frame:SetBackdropBorderColor(line or .4, line or .4, line or .4, 1)
 end

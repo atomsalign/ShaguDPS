@@ -1,3 +1,4 @@
+if ShaguDPS_Classic then setfenv(1, ShaguDPS_Classic) end   -- 1.14.2, see Classic.lua
 ShaguDPS = {}
 
 -- initialize default question dialog
@@ -15,16 +16,27 @@ local textures = {
   "Interface\\TargetingFrame\\UI-StatusBar",
   "Interface\\Tooltips\\UI-Tooltip-Background",
   "Interface\\PaperDollInfoFrame\\UI-Character-Skills-Bar",
-  "Interface\\AddOns\\ShaguDPS\\img\\bars\\Puppeteer",
-  "Interface\\AddOns\\ShaguDPS\\img\\bars\\Puppeteer-Shineless",
-  "Interface\\AddOns\\ShaguDPS\\img\\bars\\Puppeteer-Flat",
-  "Interface\\AddOns\\ShaguDPS\\img\\bars\\BlizzardRetailBar",
+  "Interface\\AddOns\\ShaguDPS\\img\\bars\\Gloss",
+  "Interface\\AddOns\\ShaguDPS\\img\\bars\\Velvet",
+  "Interface\\AddOns\\ShaguDPS\\img\\bars\\Matte",
+  "Interface\\AddOns\\ShaguDPS\\img\\bars\\Satin",
+  "Interface\\AddOns\\ShaguDPS\\img\\bars\\Brushed",
+  "Interface\\AddOns\\ShaguDPS\\img\\bars\\Sheer",
+  "Interface\\AddOns\\ShaguDPS\\img\\bars\\Stripes",
+  "Interface\\AddOns\\ShaguDPS\\img\\bars\\Underline",
+  "Interface\\AddOns\\ShaguDPS\\img\\bars\\Halo",
+  "Interface\\AddOns\\ShaguDPS\\img\\bars\\Ember",
+  "Interface\\AddOns\\ShaguDPS\\img\\bars\\Rim",
+  "Interface\\AddOns\\ShaguDPS\\img\\bars\\Dusk",
+  "Interface\\AddOns\\ShaguDPS\\img\\bars\\Sheen",
+  "Interface\\AddOns\\ShaguDPS\\img\\bars\\Mist",
 }
 
 -- names of the textures above, as the settings show them
 local texture_names = {
   "Flat", "Blizzard", "Tooltip", "Skill Bar",
-  "Puppeteer", "Puppeteer Shineless", "Puppeteer Flat", "Blizzard Retail (Modern)",
+  "Gloss", "Velvet", "Matte", "Satin",
+  "Brushed", "Sheer", "Stripes", "Underline", "Halo", "Ember", "Rim", "Dusk", "Sheen", "Mist",
 }
 
 -- a basic rounding function
@@ -71,6 +83,8 @@ local config = {
   -- size
   height = 15,
   spacing = 0,
+  -- text on the bars; titles, menus and settings follow it. 1.14.2 draws text smaller.
+  font_size = CLASSIC_CLIENT and 12 or 11,
 
   -- tracking
   track_all_units = 0,
@@ -84,6 +98,7 @@ local config = {
 
   -- optional modes; a mode that is off records nothing
   view_threat = 0,
+  threat_outsiders = 1, -- also list players outside the group
   view_dispels = 0,
   view_taken = 0,
   view_targets = 0,
@@ -100,8 +115,12 @@ local config = {
   threat_warning = 0, -- off, then 80% through 100% in five-point steps
   threat_sound = 0,
   threat_flash = 0,
-  lock = 0,
-  theme = 1,      -- 1: classic Blizzard look, 0: original flat look
+  lock = 0,       -- 1 when every window is locked; each window has its own lock
+  snap = 1,       -- windows dock to each other when dropped close by
+  theme = 1,      -- 0: original flat look, 1: classic Blizzard look, 2: thin border
+  show_dps = 1,     -- per second values: DPS, HPS and DTPS
+  show_tps = 1,     -- threat per second, and the threat left before a pull
+  show_percent = 1,
 }
 
 local internals = {
@@ -155,3 +174,5 @@ StaticPopupDialogs["SHAGUDPS_RELOAD"] = {
 -- the active theme: nil until the saved variables are loaded, then true for the
 -- classic look. Frames built before that get their skin once it is known.
 ShaguDPS.classic = nil
+-- true for the thin border look (one pixel lines, like pfUI)
+ShaguDPS.pixel = nil

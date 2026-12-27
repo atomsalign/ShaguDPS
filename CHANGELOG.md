@@ -1,10 +1,50 @@
 # Changelog
 
-All notable changes to ShaguDPS for WoW 1.18.1 clients. Release notes with install steps and
+All notable changes to ShaguDPS. Release notes with install steps and
 validation details for 4.5 and 4.6 are in [docs/](docs/).
 
 Dates reflect the first appearance of each version in this repository's Git history.
 Older entries remain undated where that history does not establish a date.
+
+## 4.7.0 — 2026-12-27
+
+### Added
+
+- 1.14.2 client support in the same folder. Damage, healing and the optional modes read the
+  client's own combat log. Experimental.
+- A hook on the title: drag it up to see more of the list, let go to get the old size back.
+- Windows dock to each other, take over the size and then move and resize together.
+- A lock per window. Shift-click it for all windows.
+- Theme *Thin Border*, also for the menus and the settings.
+- Fourteen bar textures: *Gloss*, *Velvet*, *Matte*, *Satin*, *Brushed*, *Sheer*, *Stripes*,
+  *Underline*, *Halo*, *Ember*, *Rim*, *Dusk*, *Sheen* and *Mist*.
+- *Text Size* for the bars. Titles, menus and settings follow it a little.
+- *Show DPS / HPS*, *Show TPS* and *Show Percentage*.
+- *Show Players Outside Group* for the threat list.
+- A *Show Test Bars* button in the settings.
+
+### Changed
+
+- The settings have four tabs and a solid background.
+- The title shows the mode and the segment next to each other.
+- Names get their room first. A narrow window leaves out the per second numbers, then the
+  percentages. Names that are still too long end in "...".
+- The title and the columns follow the width while you resize.
+- The number columns no longer shift when the numbers change.
+- *Show Backdrops* off also hides the strip behind the title in the Flat theme.
+
+### Fixed
+
+- The threat list appears right after your first hit. The addon used to wait a few
+  seconds when it had asked in vain before the fight.
+- Bars that were empty while you changed a setting kept their old height, texture and text.
+- Texts ran into each other in narrow windows, with large text and in the list of fights.
+- The position is saved after resizing too.
+
+### Removed
+
+- *Blizzard Retail (Modern)* and the three *Puppeteer* bar textures, because their source or
+  license does not allow sharing them. Windows that used them switch to a new one.
 
 ## 4.6.5 — 2026-12-23
 
