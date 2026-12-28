@@ -2,7 +2,7 @@
 ## Title: |cffffcc00Shagu|cffffffffDPS
 ## Author: Shagu; Duciel (Nampower parser); OEVG2 (4.0); Valsha and Monza (4.7)
 ## Notes: A simple and lightweight DPS, healing and threat meter.
-## Version: 4.7.3
+## Version: 4.7.4
 ## OptionalDeps: pfUI
 ## SavedVariablesPerCharacter: ShaguDPS_Config, ShaguDPS_Fights
 

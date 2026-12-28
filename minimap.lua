@@ -19,10 +19,9 @@ button:SetHighlightTexture("Interface\\Minimap\\UI-Minimap-ZoomButton-Highlight"
 
 button.icon = button:CreateTexture(nil, "BACKGROUND")
 button.icon:SetTexture("Interface\\AddOns\\ShaguDPS\\img\\minimap")
-button.icon:SetTexCoord(.06, .94, .06, .94)
-button.icon:SetWidth(20)
-button.icon:SetHeight(20)
-button.icon:SetPoint("TOPLEFT", button, "TOPLEFT", 7, -5)
+button.icon:SetWidth(19)
+button.icon:SetHeight(19)
+button.icon:SetPoint("TOPLEFT", button, "TOPLEFT", 6, -5)   -- the middle of the ring
 
 button.ring = button:CreateTexture(nil, "OVERLAY")
 button.ring:SetTexture("Interface\\Minimap\\MiniMap-TrackingBorder")

@@ -1,5 +1,5 @@
 if ShaguDPS_Classic then setfenv(1, ShaguDPS_Classic) end   -- 1.14.2, see Classic.lua
--- Hides the windows out of combat, and offers a reset when you join a group.
+-- Hides the windows out of combat or in the wrong place, and offers a reset when you join a group.
 
 local config = ShaguDPS.config
 local data = ShaguDPS.data
@@ -24,7 +24,8 @@ ShaguDPS.extras = extras
 extras:RegisterEvent("PLAYER_REGEN_DISABLED")
 
 local quiet            -- since when nobody fights
-local held             -- shown by hand until the next fight
+local held             -- shown by hand until the next fight, or until you go somewhere else
+local outside = 0      -- since when you are not where the windows should show; 0: from the start
 local fading           -- since when the windows fade out
 local solo             -- since when you are alone; nil in a group
 
@@ -45,10 +46,41 @@ local function ShowAgain()
   end
 end
 
+local function InInstance()
+  local inside, kind = IsInInstance()
+  if inside and kind ~= "none" then return true end
+  if not CLASSIC_CLIENT then return false end
+  -- some 1.14.2 clients say no inside a dungeon, but do know its number
+  local id
+  if GetInstanceInfo then
+    local _, name
+    _, name, _, _, _, _, _, id = GetInstanceInfo()
+    if name and name ~= "none" then return true end
+  end
+  if not id and UnitPosition then
+    local _
+    _, _, _, id = UnitPosition("player")
+  end
+  return id and id > 1 and id ~= 530 or false   -- the continents
+end
+
+-- does Show Windows allow them here?
+local function Allowed()
+  local place = config.show_in
+  if place == 1 then return GetNumRaidMembers() > 0 or GetNumPartyMembers() > 0 end
+  if place == 2 then return GetNumRaidMembers() > 0 end
+  if place == 3 then return InInstance() end
+  return true
+end
+
 -- reasons to stay: a fight, test bars, open settings, or the mouse on a window
 local function Needed(now)
-  if config.hide_combat ~= 1 or config.visible ~= 1 or held then return true end
-  if ShaguDPS.testMode or settings:IsShown() or now - (quiet or now) < WAIT then return true end
+  if config.visible ~= 1 or held or ShaguDPS.testMode or settings:IsShown() then return true end
+  if outside then
+    if now - outside < WAIT then return true end
+  elseif config.hide_combat ~= 1 or now - (quiet or now) < WAIT then
+    return true
+  end
   local over
   EachWindow(function(frame) if frame:IsVisible() and MouseIsOver(frame) then over = true end end)
   return over
@@ -61,7 +93,7 @@ window.Toggle = function()
     ShowAgain()
     return true
   end
-  if held and config.hide_combat == 1 then
+  if held and (outside or config.hide_combat == 1) then
     held, window.away = nil, true
     window.Refresh(true)
     return nil
@@ -86,7 +118,8 @@ local function CheckGroup(now)
 end
 
 extras:SetScript("OnEvent", function()
-  quiet, held = nil, nil
+  if not Allowed() then return end
+  quiet, held, outside = nil, nil, nil
   ShowAgain()
 end)
 
@@ -106,7 +139,12 @@ extras:SetScript("OnUpdate", function()
   if (this.tick or 0) > now then return end
   this.tick = now + .5
   CheckGroup(now)
-  if parser.InCombat() then
+  if Allowed() then
+    if outside then outside, held = nil, nil end
+  elseif not outside then
+    outside, held = now, nil
+  end
+  if parser.InCombat() and not outside then
     quiet, held = nil, nil
     ShowAgain()
     return

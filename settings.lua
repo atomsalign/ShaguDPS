@@ -655,6 +655,8 @@ local function Build()
     "Click it to show or hide the windows, right-click it for the settings.")
   windows:CreateConfig("Hide Out Of Combat", "hide_combat", "boolean",
     "Hides the windows 10 seconds after a fight. They stay while the mouse is on one of them. Click the minimap button or type /sdps toggle to bring them back until the next fight.")
+  windows:CreateConfig("Show Windows", "show_in", { [0] = "Always", "In a Group", "In a Raid", "In an Instance" },
+    "Hides the windows everywhere else. A raid is also a group, and an instance is a dungeon, a raid or a battleground. The addon keeps counting. Click the minimap button or type /sdps toggle to bring them back.")
 
   local general = CreateTab("Data")
   general:CreateConfig("Data Source", "source", labels.source)
@@ -845,6 +847,7 @@ SlashCmdList["SHAGUMETER"] = function(msg, editbox)
     out("  /sdps self " .. config.show_self .. " |cffcccccc- Always show yourself")
     out("  /sdps minimap " .. config.minimap .. " |cffcccccc- Button on the minimap")
     out("  /sdps hide " .. config.hide_combat .. " |cffcccccc- Hide the windows out of combat")
+    out("  /sdps showin " .. config.show_in .. " |cffcccccc- Show the windows 0: always, 1: in a group, 2: in a raid, 3: in an instance")
     out("  /sdps askreset " .. config.ask_reset .. " |cffcccccc- Offer a reset when you join a group")
     out("  /sdps texture " .. config.texture .. " |cffcccccc- Set the statusbar texture")
     out("  /sdps pastel " .. config.pastel .. " |cffcccccc- Use pastel colors")
@@ -895,6 +898,7 @@ SlashCmdList["SHAGUMETER"] = function(msg, editbox)
     self     = { "show_self", 0, 1, "Always show yourself" },
     minimap  = { "minimap", 0, 1, "Minimap button" },
     hide     = { "hide_combat", 0, 1, "Hide out of combat" },
+    showin   = { "show_in", 0, 3, "Show windows (0: always, 1: group, 2: raid, 3: instance)" },
     askreset = { "ask_reset", 0, 1, "Offer a reset when joining a group" },
     texture  = { "texture", 1, table.getn(textures), "Texture" },
     height   = { "height", 1, 999, "Bar height" },

@@ -6,6 +6,12 @@ validation details for 4.5 and 4.6 are in [docs/](docs/).
 Dates reflect the first appearance of each version in this repository's Git history.
 Older entries remain undated where that history does not establish a date.
 
+## 4.7.4 — 2026-12-29
+
+- *Show Windows*: always, or only in a group, in a raid or in an instance. The addon keeps
+  counting while they are hidden. Works together with *Hide Out Of Combat*.
+- Fix: the S on the minimap button sits in the middle of its ring and no longer touches the edge.
+
 ## 4.7.3 — 2026-12-28
 
 ### Added

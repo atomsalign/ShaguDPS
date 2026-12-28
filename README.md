@@ -51,6 +51,7 @@ Small window, big raid? Move the mouse to the title and a hook appears. Drag it 
 - **Minimap button:** click to show or hide the windows, right-click for the settings. Hover for your own DPS and place.
 - **Absorbs:** count Power Word: Shield and other shields as healing. Turn it on under Data.
 - **Hide out of combat:** the windows fade 10 seconds after a fight. The minimap button brings them back.
+- **Show windows where you need them:** always, or only in a group, a raid or an instance. The addon keeps counting.
 - **Fresh start:** let the addon offer a reset when you join a group. Saved boss fights stay.
 - **Light:** a simulated raid fight of 5 minutes with 40 players takes less than 1 MB for all numbers.
 - **Faster threat:** the list appears right after your first hit. It used to take a few seconds.

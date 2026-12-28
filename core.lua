@@ -130,6 +130,7 @@ local config = {
   minimap = 1,       -- the button on the minimap, and its place in degrees
   minimap_angle = 215,
   hide_combat = 0,   -- hide the windows out of combat
+  show_in = 0,       -- show the windows 0: always, 1: in a group, 2: in a raid, 3: in an instance
   ask_reset = 0,     -- offer a reset when you join a group
 }
 
