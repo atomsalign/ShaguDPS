@@ -25,6 +25,14 @@ Small window, big raid? Move the mouse to the title and a hook appears. Drag it 
 - Hold Shift while you drop a window to keep it loose.
 - Each window has its own lock. Shift-click the lock for all of them.
 
+### Find yourself, and your pet
+
+![The threat list with a neon pink bar and a pet](images/threat.png)
+
+- Your own bar on the threat list is neon pink. Pick green, cyan, yellow or your class color under Modes.
+- Every pet in the group gets its own bar, with its owner behind the name.
+- A ~ means the server left the pet out. The addon then estimates its threat from its damage and abilities like Growl.
+
 ### Fourteen new bar textures
 
 ![All fourteen textures](images/textures.png)
@@ -36,8 +44,15 @@ Small window, big raid? Move the mouse to the title and a hook appears. Drag it 
 
 - **Thin Border theme:** one pixel lines on near black, inspired by pfUI.
 - **Text size:** from 8 to 20. Names get their room first. A narrow window drops the DPS, then the percentage.
-- **Less on your bars:** turn off DPS, TPS or percentages.
+- **Less on your bars:** turn off DPS, TPS or percentages, everywhere or in one window. Right-click the mode of a window for that.
 - **Test bars:** one button fills every window, so you set up your screen outside a raid.
+- **Deaths and crowd control:** two new modes. See who died to what, and who broke the sheep.
+- **Always show yourself:** number 14 in a window of 8? You get the last row, with your own place. Turn it on under Bars.
+- **Minimap button:** click to show or hide the windows, right-click for the settings. Hover for your own DPS and place.
+- **Absorbs:** count Power Word: Shield and other shields as healing. Turn it on under Data.
+- **Hide out of combat:** the windows fade 10 seconds after a fight. The minimap button brings them back.
+- **Fresh start:** let the addon offer a reset when you join a group. Saved boss fights stay.
+- **Light:** a simulated raid fight of 5 minutes with 40 players takes less than 1 MB for all numbers.
 - **Faster threat:** the list appears right after your first hit. It used to take a few seconds.
 - **1.14.2:** the same modes, without extra mods.
 
@@ -54,6 +69,8 @@ See the [changelog](CHANGELOG.md) for the full list.
 | Targets | Damage on each enemy, by player |
 | Interrupts | Who interrupted what |
 | Dispels | Dispels done or received |
+| Deaths | Who died and to what. Hover for the last hits and heals before it |
+| CC | Stuns, sheep, roots and the like: who did it and for how long, or who broke it |
 
 - Damage and Heal are always there. Turn on the others under Modes in the settings.
 - Fights and Wipes bring back your last boss attempts, also after you log out.
@@ -65,7 +82,7 @@ See the [changelog](CHANGELOG.md) for the full list.
 
 Nothing is required. On 1.12.1, these give more exact numbers than the chat log:
 
-- [ClassicAPI](https://github.com/brues-code/ClassicAPI): the best source. Taken, Targets, Interrupts and Dispels need it.
+- [ClassicAPI](https://github.com/brues-code/ClassicAPI): the best source. Taken, Targets, Interrupts, Dispels, CC and absorbs need it. Without it, Deaths only counts.
 - [Nampower](https://github.com/brues-code/nampower) with [SuperWoW](https://github.com/balakethelock/SuperWoW): for damage and healing.
 
 ## Commands
@@ -83,6 +100,7 @@ Nothing is required. On 1.12.1, these give more exact numbers than the chat log:
 | `/sdps snap <0\|1>` | Docking on or off |
 | `/sdps lock <0\|1>` | Unlock or lock all windows |
 | `/sdps outsiders <0\|1>` | Threat: list players outside your group |
+| `/sdps pets <0\|1>` | Threat: show pets |
 | `/sdps time <0\|1>` | DPS over your active time or over the whole fight |
 
 ## Good to know
@@ -90,9 +108,13 @@ Nothing is required. On 1.12.1, these give more exact numbers than the chat log:
 - The first theme you see is Classic. Pick Thin Border under Windows in the settings.
 - Threat comes from the server. It only answers for elites and bosses, while you are in a group.
 - Pull aggro at 110% in melee range, at 130% from further away. The red line uses the right one for you.
+- Pet threat with a ~ is a guide, not an exact number.
 - The addon counts what your own game sees. Players far away are missing. [This is how you raise the range](docs/details.md#combat-log-range).
 - DPS uses your active time by default, so pauses do not lower it. Compare with a raid log? Set Per Second Time to Fight Duration.
+- On 1.14.2, CC only knows the original spells. Custom ones are missing. On 1.12.1, ClassicAPI knows them all.
+- With several shields on one player, the addon has to guess which one took the hit. Hover over a bar to see how much is an estimate.
 - Smooth bars need ClassicAPI and do nothing on 1.14.2.
+- Deaths, CC, absorbs and pets on the threat list are new and hardly tested in raids. Does something look wrong? [Open an issue](../../issues/new) with a screenshot.
 - [How it works](docs/details.md) explains every mode and number.
 
 ## 1.14.2 support is experimental
@@ -107,3 +129,4 @@ Damage, healing and threat work in game. Boss kills and long raids are hardly te
 - Valsha made the switches for DPS, TPS and percentages and the new title bar, came up with many of the ideas here and tested on 1.14.2.
 - [brues-code](https://github.com/brues-code/ClassicAPI) develops ClassicAPI.
 - [TWThreat](https://github.com/MarcelineVQ/TWThreat) and [CawDPSMeter](https://github.com/NovaElysium/CawDPSMeter) were the reference for server threat.
+- [KLHThreatMeter](https://github.com/mycoursehqazsedc00-boop/KLHThreatMeter) and its PetMod by Ghost showed how to estimate the threat of pets.

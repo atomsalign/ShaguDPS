@@ -227,7 +227,7 @@ local function StartSizing(self, point)
   return getmetatable(self).__index.StartSizing(self, point or "BOTTOMRIGHT")
 end
 
-local BACKDROP = { Frame = true, Button = true, CheckButton = true, Slider = true }
+local BACKDROP = { Frame = true, Button = true, CheckButton = true, Slider = true, EditBox = true }
 
 Define("CreateFrame", function(kind, name, parent, template)
   if not template and BACKDROP[kind] and _G.BackdropTemplateMixin then

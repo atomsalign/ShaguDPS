@@ -2,7 +2,7 @@
 ## Title: |cffffcc00Shagu|cffffffffDPS
 ## Author: Shagu; Duciel (Nampower parser); OEVG2 (4.0); Valsha and Monza (4.7)
 ## Notes: A simple and lightweight DPS, healing and threat meter.
-## Version: 4.7.1
+## Version: 4.7.3
 ## OptionalDeps: pfUI
 ## SavedVariablesPerCharacter: ShaguDPS_Config, ShaguDPS_Fights
 
@@ -16,6 +16,8 @@ skin.lua
 # parser
 parser.lua
 parser-native.lua
+events.lua
+pets.lua
 
 # threat and fight history
 threat.lua
@@ -24,3 +26,5 @@ fights.lua
 # interface
 window.lua
 settings.lua
+extras.lua
+minimap.lua

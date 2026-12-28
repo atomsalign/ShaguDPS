@@ -40,6 +40,8 @@ local function UnitByName(name)
   end
 end
 
+parser.UnitByName = UnitByName
+
 -- trim leading and trailing spaces; names repeat on every hit, so remember
 -- the results instead of building new strings each time
 local trim_cache, trim_count = {}, 0
@@ -95,6 +97,8 @@ local function combat()
   return nil
 end
 
+parser.InCombat = combat
+
 local start_next_segment = nil
 
 -- fight timer: the time a fight lasted, shared by everyone in it. Used for the
@@ -135,6 +139,7 @@ local function FightStop(now)
   fight.active = nil
   fight.current = duration
   fight.total = fight.total + duration
+  parser.ended, parser.saved = GetTime(), nil
   if parser.OnFightEnd then parser.OnFightEnd(duration) end
   -- The final duration can change after the last damage event.
   if config.time_mode == 1 then RefreshWindows() end
@@ -255,6 +260,8 @@ local views = {
   view_taken = { "taken" },
   view_targets = { "targets" },
   view_interrupts = { "interrupts" },
+  view_deaths = { "deaths" },
+  view_cc = { "cc_done", "cc_broken" },
 }
 parser.views = views
 
@@ -266,22 +273,93 @@ end
 -- fall and the last ticks after a fight would replace the finished one.
 local early, early_time = nil, 0
 
+-- crowd control before the pull, like a Sap, counts for the fight that follows
+local early_cc, EARLY_CC = {}, 20
+local Count
+
+-- the same for someone who died before the group's first hit
+local function EarlyDeaths()
+  local kept = {}
+  for name, entry in pairs(data.deaths[1]) do
+    local death = entry._deaths[table.getn(entry._deaths)]
+    if death and death.early and death.id + 5 > GetTime() then
+      kept[name] = { _sum = 1, _ctime = 1, _cause = entry._cause, _deaths = { death } }
+    end
+  end
+  return kept
+end
+
 local function PrepareSegment(grouped)
   if start_next_segment and grouped then
+    local deaths = EarlyDeaths()
     data.damage[1], data.heal[1] = {}, {}
     for _, keys in pairs(views) do
       for _, key in ipairs(keys) do data[key][1] = {} end
     end
     if early and early_time + 5 > GetTime() then data.taken[1] = early end
     early = nil
+    data.deaths[1] = deaths
+    for _, cc in ipairs(early_cc) do
+      if cc.time + EARLY_CC > GetTime() then
+        Count(data.cc_done, cc.name, cc.target, cc.spell, cc.spell, 1)
+      end
+    end
+    early_cc = {}
     start_next_segment = nil
     FightStart(GetTime())
   end
 end
 
+-- A death of someone in the group, with the hits before it as one text. It belongs to
+-- the running or last fight and never starts one. Returns the id of the death.
+parser.AddDeath = function(self, name, hits, cause)
+  local death = {
+    id = GetTime(), at = date and date("%H:%M") or "", hits = hits,
+    into = fight.active and math.max(0, math.floor(GetTime() - fight.start)) or nil,
+    early = start_next_segment and true or nil,
+  }
+  local segments = { data.deaths[0], data.deaths[1] }
+  -- the last one to die in a wipe can be reported just after the fight was saved
+  local saved = not fight.active and parser.saved
+  if saved and saved.deaths and GetTime() - parser.ended < 3 then
+    saved.classes[name] = data.classes[name]
+    table.insert(segments, saved.deaths)
+  end
+  for _, segment in ipairs(segments) do
+    local entry = segment[name]
+    if not entry then
+      entry = { _sum = 0, _ctime = 1, _deaths = {} }
+      segment[name] = entry
+    end
+    entry._sum = entry._sum + 1
+    entry._cause = cause
+    table.insert(entry._deaths, death)
+    if table.getn(entry._deaths) > 5 then table.remove(entry._deaths, 1) end
+  end
+  RefreshWindows()
+  return death.id
+end
+
+-- it was no death after all; the fight may already have been saved with it
+parser.RemoveDeath = function(self, name, id)
+  local saved = ShaguDPS.fights and ShaguDPS.fights.list[1]
+  for _, segment in pairs({ data.deaths[0], data.deaths[1], saved and saved.deaths or {} }) do
+    local entry = segment[name]
+    for i = entry and table.getn(entry._deaths) or 0, 1, -1 do
+      if entry._deaths[i].id == id then
+        table.remove(entry._deaths, i)
+        entry._sum = entry._sum - 1
+        entry._cause = nil
+      end
+    end
+    if entry and entry._sum <= 0 then segment[name] = nil end
+  end
+  RefreshWindows()
+end
+
 -- a dispel or an interrupt, with the removed aura or interrupted spell
-local function Count(view, name, other, aura, ability)
-  for segment = 0, 1 do
+Count = function(view, name, other, aura, ability, from, to)
+  for segment = from or 0, to or 1 do
     local entry = view[segment][name]
     if not entry then
       entry = { _sum = 0, _ctime = 1, _auras = {}, _players = {}, _abilities = {} }
@@ -294,6 +372,35 @@ local function Count(view, name, other, aura, ability)
     entry._auras[aura] = (entry._auras[aura] or 0) + 1
     entry._players[other] = (entry._players[other] or 0) + 1
   end
+end
+
+-- Crowd control on an enemy, or one that somebody's hit ended. Neither starts a fight.
+parser.AddCC = function(self, name, target, spell)
+  if self:ScanName(name) ~= "PLAYER" then return end
+  if start_next_segment then
+    Count(data.cc_done, name, target, spell, spell, 0, 0)
+    if table.getn(early_cc) >= 20 then table.remove(early_cc, 1) end
+    table.insert(early_cc, { name = name, target = target, spell = spell, time = GetTime() })
+  else
+    Count(data.cc_done, name, target, spell, spell)
+  end
+  RefreshWindows()
+end
+
+parser.AddCCBreak = function(self, name, target, spell, ability)
+  if self:ScanName(name) ~= "PLAYER" then return end
+  Count(data.cc_broken, name, target, spell, ability)
+  for segment = 0, 1 do data.cc_broken[segment][name]._cause = spell end
+  RefreshWindows()
+end
+
+-- how long it lasted, added when it ends
+parser.AddCCTime = function(self, name, seconds)
+  for segment = 0, 1 do
+    local entry = data.cc_done[segment][name]
+    if entry then entry._time = (entry._time or 0) + seconds end
+  end
+  RefreshWindows()
 end
 
 local function Counted()
@@ -348,6 +455,8 @@ end)
 -- can the current clients and data source feed this mode?
 parser.CanRecord = function(self, setting)
   if setting == "view_dispels" or setting == "view_interrupts" then return dispels.available end
+  if setting == "view_deaths" then return true end
+  if setting == "view_cc" then return dispels.available end
   return self.active_source == "classicapi" or nil
 end
 
@@ -361,6 +470,8 @@ parser.UpdateViews = function(self)
   for setting in pairs(views) do
     if config[setting] ~= 1 then self:ClearView(setting) end
   end
+  if ShaguDPS.events then ShaguDPS.events.Update() end
+  if ShaguDPS.pets then ShaguDPS.pets.Update() end
   if not dispels.available then return end
   if config.view_dispels == 1 or config.view_interrupts == 1 then
     dispels:RegisterEvent("COMBAT_LOG_EVENT_UNFILTERED")
@@ -454,7 +565,7 @@ local function CountHit(entry, action, value, kind)
   if value > hit[4] then hit[4] = value end
 end
 
-parser.AddData = function(self, source, action, target, value, school, datatype, effective_override, kind)
+parser.AddData = function(self, source, action, target, value, school, datatype, effective_override, kind, absorb)
   -- abort on invalid input
   if type(source) ~= "string" then return end
   if not tonumber(value) then return end
@@ -466,6 +577,8 @@ parser.AddData = function(self, source, action, target, value, school, datatype,
   if datatype == "damage" and (source == target or action == power_overwhelming) then
     return
   end
+
+  if datatype == "damage" and self.OnHit then self.OnHit(source, target, value) end
 
   -- Classify the opening source before writing to either segment. A new pet
   -- may not have an entry in data.classes until its first hit.
@@ -542,6 +655,12 @@ parser.AddData = function(self, source, action, target, value, school, datatype,
       if datatype == "heal" then
         -- write effective healing sumary
         entry[source]["_esum"] = (entry[source]["_esum"] or 0) + tonumber(effective)
+
+        -- damage a shield absorbed, and the part of it that is a guess
+        if absorb then
+          entry[source]["_absorb"] = (entry[source]["_absorb"] or 0) + tonumber(value)
+          if absorb == "guess" then entry[source]["_guess"] = (entry[source]["_guess"] or 0) + tonumber(value) end
+        end
 
         -- write effective healing per spell
         entry[source]["_effective"] = entry[source]["_effective"] or {}

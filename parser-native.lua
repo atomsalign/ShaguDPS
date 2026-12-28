@@ -155,6 +155,8 @@ local function CLEUSource(guid, name, flags)
   return CacheSet(guid, false, 10, flags)
 end
 
+parser.SourceLabel = CLEUSource
+
 -- arg12 onward depend on the subevent (see the ClassicAPI documentation)
 local cleu = {}
 

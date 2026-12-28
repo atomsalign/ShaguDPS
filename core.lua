@@ -103,6 +103,9 @@ local config = {
   view_taken = 0,
   view_targets = 0,
   view_interrupts = 0,
+  view_deaths = 0,
+  view_cc = 0,
+  absorbs = 0,       -- damage that shields absorb counts as healing
 
   -- appearance
   visible = 1,
@@ -112,6 +115,8 @@ local config = {
   class_icons = 1,
   smooth_bars = 0,
   smooth_threat = 0,
+  threat_pets = 1,   -- pets on the threat list, estimated when the server leaves them out
+  threat_self = 1,   -- your own bar on the threat list: off, or one of own_colors
   threat_warning = 0, -- off, then 80% through 100% in five-point steps
   threat_sound = 0,
   threat_flash = 0,
@@ -121,6 +126,11 @@ local config = {
   show_dps = 1,     -- per second values: DPS, HPS and DTPS
   show_tps = 1,     -- threat per second, and the threat left before a pull
   show_percent = 1,
+  show_self = 0,     -- you get the last row when you rank below the window
+  minimap = 1,       -- the button on the minimap, and its place in degrees
+  minimap_angle = 215,
+  hide_combat = 0,   -- hide the windows out of combat
+  ask_reset = 0,     -- offer a reset when you join a group
 }
 
 local internals = {
@@ -141,6 +151,14 @@ local internals = {
   ["_auras"] = true,
   ["_abilities"] = true,
   ["_players"] = true,
+  -- absorbs and deaths
+  ["_absorb"] = true,
+  ["_guess"] = true,
+  ["_deaths"] = true,
+  ["_cause"] = true,
+  ["_estimate"] = true,
+  -- crowd control
+  ["_time"] = true,
 }
 
 -- create core component frames
@@ -158,6 +176,9 @@ ShaguDPS.settings = settings
 ShaguDPS.internals = internals
 ShaguDPS.parser = parser
 ShaguDPS.round = round
+
+-- neon colors that no class has, to find yourself on the threat list
+ShaguDPS.own_colors = { { 1, 0, 1 }, { .1, 1, 0 }, { 0, 1, 1 }, { .85, 1, 0 } }
 ShaguDPS.expansion = expansion
 
 -- the theme is read once when the frames are built, so switching it needs a reload

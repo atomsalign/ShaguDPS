@@ -68,6 +68,12 @@ The segment menu reads *Current*, *Fights*, *Wipes* and *Overall*.
   display and temporarily suppress polling when another meter is active.
 - Old bars clear when the target dies, combat ends, you leave the group, or no reply
   arrives for three seconds.
+- Pets have their own bar. The server's number is used when it lists the pet. Otherwise the bar
+  shows an estimate with a ~: 1 threat per point of damage on your target, plus the threat of
+  Growl, Torment, Suffering and Intimidation. Buffs, talents and threat drops like Cower are
+  not all in it. It needs an answer from the server, so not while you play alone. Without
+  ClassicAPI on 1.12.1, only your own pet's Growl is seen, mobs with the same name share one
+  count and a resisted Growl still counts.
 - If you are missing from the reply, the threshold shows a raw-threat range of 110% to 130%
   of the tank's threat until your range is known.
 - The server payload has no request ID or target GUID. The request guard reduces

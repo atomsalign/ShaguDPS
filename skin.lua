@@ -109,8 +109,8 @@ end
 
 -- text on the bars, in the chosen size, but not taller than a row: outlined, except in
 -- the classic theme, which has a shadow
-skin.BarFont = function(fs)
-  fs:SetFont(STANDARD_TEXT_FONT, math.min(ShaguDPS.config.font_size, math.max(8, ShaguDPS.config.height)), ShaguDPS.classic and "" or "OUTLINE")
+skin.BarFont = function(fs, flags)
+  fs:SetFont(STANDARD_TEXT_FONT, math.min(ShaguDPS.config.font_size, math.max(8, ShaguDPS.config.height)), flags or ShaguDPS.classic and "" or "OUTLINE")
   if ShaguDPS.classic then
     fs:SetShadowColor(0, 0, 0, 1)
     fs:SetShadowOffset(1, -1)

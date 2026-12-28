@@ -260,6 +260,33 @@ local function ParseAnswer(list, now)
     end
   end
 
+  -- pets the server left out, with what we saw them do to this mob
+  local pet_tanks
+  local estimates = config.threat_pets == 1 and ShaguDPS.pets and ShaguDPS.pets.On()
+  for _, pet in pairs(estimates or {}) do
+    local name = pet.label and string.gsub(pet.label, "%s%(.-%)$", "")
+    if name and pet.value > 0 and not seen[name] and not seen[pet.label] then
+      if not data.classes[pet.label] then parser:ScanName(pet.label) end
+      -- the server names nobody as the tank while a pet has the mob
+      local tanks = tank_threat == 0 and UnitExists("targettarget") and not UnitIsPlayer("targettarget")
+        and UnitName("targettarget") == name
+      local entry = Entry(pet.label)
+      entry._sum = math.floor(pet.value)
+      entry._tank = tanks or nil
+      entry._melee = true
+      entry._estimate = true
+      entry._tps = TPS(pet.label, entry._sum, now)
+      seen[pet.label] = true
+      if tanks then pet_tanks = entry._sum end
+    end
+  end
+  if pet_tanks then tank_threat = pet_tanks end
+  for name, entry in pairs(data.threat) do
+    if entry._estimate and name ~= PULL and seen[name] then
+      entry._perc = entry._tank and 100 or tank_threat > 0 and entry._sum / (tank_threat * 1.1) * 100 or 0
+    end
+  end
+
   if not seen[me] and count >= rows and not rows_cut then
     rows = math.min(40, rows * 2)
   end
@@ -279,6 +306,7 @@ local function ParseAnswer(list, now)
     pull._perc = 100
     pull._pull = true
     pull._minimum = nil
+    pull._estimate = pet_tanks and true or nil
     -- what the player can still add; nothing to show while tanking
     pull._left = my_threat and math.max(0, pull._sum - my_threat) or nil
     if not seen[me] then

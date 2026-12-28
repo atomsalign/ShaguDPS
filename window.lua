@@ -51,9 +51,9 @@ end
 local fight_time = nil
 local preview, previewClasses
 
-local function PreviewSegment(view, received)
+local function PreviewSegment(view, received, broken)
   if not preview then
-    preview = { [1] = {}, [3] = {}, [5] = {}, [6] = {}, [7] = {}, [8] = {}, [9] = {}, received = {} }
+    preview = { [1] = {}, [3] = {}, [5] = {}, [6] = {}, [7] = {}, [8] = {}, [9] = {}, [10] = {}, [11] = {}, received = {}, broken = {} }
     previewClasses = {}
     local names = { "Aldric", "Brighthammer", "Cinderweaver", "Dawnkeeper", "Evergreen",
       "Frostwhisper", "Grimfang", "Hazelwind", "Ironwood", "Juniper", "Kestrel", "Lightwarden" }
@@ -77,12 +77,31 @@ local function PreviewSegment(view, received)
       preview[8]["Sample Enemy " .. i] = { _sum = damage, _ctime = 48 + i, [name] = damage }
       preview[9][name] = { _sum = count, _ctime = 60, _players = { ["Sample Enemy"] = count },
         _auras = { ["Sample bolt"] = count }, _abilities = { ["Kick"] = count } }
+      if i > 4 and i < 9 then
+        preview[10][name] = { _sum = math.floor((i - 3) / 2), _ctime = 60, _cause = "Sample Breath", _deaths = {
+          { id = i, at = "20:15", into = 40 + i * 9, hits = "0.0~2410~Sample Boss: Sample Breath;0.8~-650~Dawnkeeper: Flash Heal;1.6~1120~Sample Boss: Auto Hit" } } }
+      end
+      if i > 2 and i < 9 then
+        preview[11][name] = { _sum = 10 - i, _ctime = 60, _time = (10 - i) * 17, _auras = { ["Sample sheep"] = 10 - i }, _players = { ["Sample Enemy"] = 10 - i } }
+      end
+      if i < 4 then
+        preview.broken[name] = { _sum = 4 - i, _ctime = 60, _cause = "Sample sheep", _auras = { ["Sample sheep"] = 4 - i },
+          _abilities = { ["Auto Hit"] = 4 - i }, _players = { ["Sample Enemy"] = 4 - i } }
+      end
       preview.received[name] = { _sum = i, _ctime = 60,
         _auras = { ["Sample curse"] = i }, _abilities = { ["Remove Curse"] = i } }
+    end
+    -- you are on the threat list too, to see your own color
+    local me = UnitName("player")
+    local _, class = UnitClass("player")
+    if me and not preview[5][me] then
+      preview[5][me], preview[5][names[4]] = preview[5][names[4]], nil
+      previewClasses[me] = previewClasses[me] or class
     end
     preview[5]["Pull Aggro"] = { _sum = 20150, _ctime = 60, _perc = 100, _pull = true, _left = 6650 }
   end
   if view == 6 and received then return preview.received end
+  if view == 11 and broken then return preview.broken end
   return preview[view]
 end
 local function ctime(unitdata)
@@ -312,6 +331,17 @@ window.FitColumns = function(self, count, widths)
 end
 
 local empty_segment = {}
+window.CCSegment = function(wconfig, fight)
+  local key = wconfig.cc_broken == 1 and "cc_broken" or "cc_done"
+  if fight then return fight[key] or empty_segment end
+  return data[key][wconfig.segment or 0]
+end
+
+-- "Done: " or "Broken: " in front of the segment
+window.CCSide = function(wconfig)
+  return wconfig.view == 11 and (wconfig.cc_broken == 1 and "Broken" or "Done") or nil
+end
+
 window.GetDispelSegment = function(wconfig, fight)
   local key = wconfig.dispels_received == 1 and "dispels_received" or "dispels_done"
   if fight then return fight[key] or empty_segment end
@@ -398,6 +428,22 @@ local view_templates = {
     bar_string_params = { "value_short", "percent_display", "percent_display" },
     chat_string_params = { "value_short", "percent_display", "percent_display" },
   },
+  [10] = { -- one bar per player, with what killed them last
+    name = "Deaths", button = "Deaths", setting = "view_deaths", cause = true,
+    data = "deaths", empty = "Nobody died in this segment.",
+    sort = "normal", bar_max = "best", bar_val = "value",
+    chat_string = "%s (%s)", bar_string = "%s (%s)",
+    bar_string_params = { "value_short", "percent_display", "percent_display" },
+    chat_string_params = { "value_short", "cause" },
+  },
+  [11] = { -- crowd control: done, with how long it lasted, or broken
+    name = "Crowd Control", button = "CC", setting = "view_cc", cause = true,
+    data = "cc_done", empty = "No crowd control in this segment.",
+    sort = "normal", bar_max = "best", bar_val = "value",
+    chat_string = "%s (%s)", bar_string = "%s (%s)",
+    bar_string_params = { "value_short", "percent_display", "percent_display" },
+    chat_string_params = { "value_short", "cause" },
+  },
   [1] = { -- damage: total, per second and share in one bar
     name = "Damage", button = "Damage", data = "damage", rate = "DPS",
     sort = "normal",
@@ -457,8 +503,17 @@ local menubuttons = {
   ["Taken"]    = { 7, "Damage Taken",     "|cffffffffDamage the group took, by enemy and spell", "view" },
   ["Targets"]  = { 8, "Damage by Target", "|cffffffffDamage to each enemy, by player",   "view" },
   ["Interrupts"] = { 9, "Interrupts",     "|cffffffffPlayers interrupting casts",        "view" },
+  ["Deaths"]   = { 10, "Deaths",          "|cffffffffWho died, and the last hits before it", "view" },
+  ["CC"]       = { 11, "Crowd Control",   "|cffffffffStuns, sheep, roots and the like; select Done or Broken", "view" },
+  ["CCDone"]   = { 0, "Crowd Control Done", "|cffffffffShow who did it, and how long it lasted", "cc_broken", "Done" },
+  ["CCBroken"] = { 1, "Crowd Control Broken", "|cffffffffShow whose hits ended it", "cc_broken", "Broken" },
   ["Done"]     = { 0, "Dispels Done",     "|cffffffffShow players removing auras",       "dispels_received" },
   ["Received"] = { 1, "Dispels Received", "|cffffffffShow players whose auras were removed", "dispels_received" },
+
+  -- numbers on the bars of one window, with a right-click on the mode
+  ["Rate"]     = { nil, "This Window",    "|cffffffffThe number per second on the bars",  "numbers" },
+  ["Percent"]  = { nil, "This Window",    "|cffffffffThe percentage on the bars",         "numbers" },
+  ["Default"]  = { nil, "This Window",    "|cffffffffFollow the switches in the settings again", "numbers" },
 }
 
 local function SegmentMenu()
@@ -471,7 +526,7 @@ end
 
 local function ViewMenu(wconfig)
   local menu = {}
-  for _, name in ipairs({ "Damage", "Heal", "Threat", "Dispels", "Taken", "Targets", "Interrupts" }) do
+  for _, name in ipairs({ "Damage", "Heal", "Threat", "Dispels", "Taken", "Targets", "Interrupts", "Deaths", "CC" }) do
     local view = menubuttons[name][1]
     local setting = view_templates[view].setting
     if not setting or config[setting] == 1 then
@@ -479,6 +534,9 @@ local function ViewMenu(wconfig)
       if view == 6 and wconfig.view == 6 then
         table.insert(menu, "Done")
         table.insert(menu, "Received")
+      elseif view == 11 and wconfig.view == 11 then
+        table.insert(menu, "CCDone")
+        table.insert(menu, "CCBroken")
       end
     end
   end
@@ -511,18 +569,60 @@ end
 
 -- entries of a menu are as wide as its longest name
 window.FitMenus = function(self)
-  local widest = { segment = 50, view = 68 }
+  local widest = { segment = 50, view = 68, numbers = 68 }
   for name, entry in pairs(menubuttons) do
-    local kind = entry[4] == "segment" and "segment" or "view"
+    local kind = widest[entry[4]] and entry[4] or "view"
     widest[kind] = math.max(widest[kind], self["btn" .. name].caption:GetStringWidth() + 12)
   end
   for name, entry in pairs(menubuttons) do
-    self["btn" .. name]:SetWidth(entry[4] == "segment" and widest.segment or widest.view)
+    self["btn" .. name]:SetWidth(widest[entry[4]] or widest.view)
   end
 end
 
 local function CloseMenus(self)
   for name in pairs(menubuttons) do self["btn" .. name]:Hide() end
+end
+
+-- What the bars of a window show: its own choice, or else the switches in the settings.
+window.ShowsNumbers = function(wconfig)
+  local rate = wconfig.show_rate or (wconfig.view == 5 and config.show_tps or wconfig.view >= 10 and 1 or config.show_dps)
+  return rate == 1, (wconfig.show_percent or config.show_percent) == 1
+end
+
+-- the menu of a right-click on the mode
+window.ToggleNumbers = function(self)
+  local open = self.btnPercent:IsShown() or self.btnRate:IsShown()
+  CloseMenus(self)
+  if open then return end
+
+  local wconfig = config[self:GetID()]
+  local rate, percent = window.ShowsNumbers(wconfig)
+  local template = view_templates[wconfig.view]
+  local unit = template.rate or window.CCSide(wconfig) == "Done" and "Time" or template.cause and "Cause"
+  local menu = {}
+  if unit then table.insert(menu, "Rate") end
+  if not template.cause then table.insert(menu, "Percent") end
+  if wconfig.show_rate or wconfig.show_percent then table.insert(menu, "Default") end
+
+  self.btnRate.caption:SetText((rate and "Hide " or "Show ") .. (unit or "DPS"))
+  self.btnPercent.caption:SetText((percent and "Hide" or "Show") .. " Percentage")
+  self.btnDefault.caption:SetText("Same as Settings")
+  window.FitMenus(self)
+  OpenMenu(self, menu, self.btnMode, self.menuNumbers)
+end
+
+window.SetNumbers = function(self, name)
+  local wconfig = config[self:GetID()]
+  local rate, percent = window.ShowsNumbers(wconfig)
+  if name == "Rate" then
+    wconfig.show_rate = rate and 0 or 1
+  elseif name == "Percent" then
+    wconfig.show_percent = percent and 0 or 1
+  else
+    wconfig.show_rate, wconfig.show_percent = nil, nil
+  end
+  CloseMenus(self)
+  self:Refresh(true)
 end
 
 -- default colors of chat types
@@ -609,7 +709,7 @@ end
 
 -- Shared, display-only caches. Weak keys let discarded fight tables expire.
 local displayCaches = setmetatable({}, {__mode = "k"})
-local paintOptions = {"height", "spacing", "font_size", "texture", "class_icons", "pastel", "merge_pets", "time_mode", "backdrop", "theme", "show_dps", "show_tps", "show_percent"}
+local paintOptions = {"height", "spacing", "font_size", "texture", "class_icons", "pastel", "merge_pets", "time_mode", "backdrop", "theme", "show_dps", "show_tps", "show_percent", "show_self", "threat_self"}
 window.DisplaySnapshot = function(t, order)
   local modes = displayCaches[t]
   if not modes then modes = {}; displayCaches[t] = modes end
@@ -629,6 +729,8 @@ window.DisplaySnapshot = function(t, order)
     count = count + 1
     local row = c.rows[name]
     if not row then row = {}; c.rows[name] = row; changed, ranking = true, true end
+    if row._time ~= entry._time or row._cause ~= entry._cause then changed = true end
+    row._time, row._cause = entry._time, entry._cause
     if row._sum ~= entry._sum or row._esum ~= entry._esum or row._ctime ~= entry._ctime then
       ranking = true; changed = true
     end
@@ -662,7 +764,7 @@ window.PaintUnchanged = function(self, cache, duration, force, report)
     state.cache == cache and state.revision == cache.revision and
     state.duration == duration and state.scroll == self.scroll and
     state.view == wc.view and state.bars == (self.peek or wc.bars) and
-    state.direction == wc.dispels_received and state.width == self:GetWidth() and state.height == self:GetHeight()
+    state.direction == wc.dispels_received and state.broken == wc.cc_broken and state.width == self:GetWidth() and state.height == self:GetHeight()
   state = state or {}; self.paintState = state
   for _, key in pairs(paintOptions) do
     if state["option_" .. key] ~= config[key] then same = false end
@@ -670,6 +772,7 @@ window.PaintUnchanged = function(self, cache, duration, force, report)
   end
   state.cache, state.revision, state.duration = cache, cache.revision, duration
   state.scroll, state.view, state.bars = self.scroll, wc.view, self.peek or wc.bars
+  state.broken = wc.cc_broken
   state.direction, state.width, state.height = wc.dispels_received, self:GetWidth(), self:GetHeight()
   return same and true or false
 end
@@ -691,6 +794,29 @@ window.HitSummary = function(hits)
   return direct > 0 and crits / direct * 100 or nil, biggest, spell
 end
 
+-- the last deaths of a player, newest first, each with the hits before it
+window.DeathTooltip = function(title, entry)
+  GameTooltip:AddLine(title .. ": " .. entry._sum .. (entry._sum == 1 and " death" or " deaths"))
+  local first = table.getn(entry._deaths)
+  for i = first, math.max(1, first - 1), -1 do
+    local death = entry._deaths[i]
+    local into = death.into and string.format("%d:%02d into the fight", math.floor(death.into / 60), math.mod(death.into, 60)) or "out of a fight"
+    GameTooltip:AddLine(" ")
+    GameTooltip:AddDoubleLine("|cffffd100" .. death.at, "|cffaaaaaa" .. into)
+    if not death.hits or death.hits == "" then
+      GameTooltip:AddLine("|cffaaaaaaNo hits were seen before it.")
+    else
+      for ago, amount, label in string.gfind(death.hits, "([%d%.]+)~(%-?%d+)~([^;]+)") do
+        amount = tonumber(amount)
+        GameTooltip:AddDoubleLine("|cffaaaaaa" .. ago .. "s  |cffffffff" .. label,
+          amount > 0 and "|cffff6060-" .. amount or "|cff60ff60+" .. -amount)
+      end
+    end
+  end
+  if first > 2 then GameTooltip:AddLine("...") end
+  GameTooltip:Show()
+end
+
 local function barTooltipShow()
   GameTooltip:SetOwner(this, "ANCHOR_RIGHT")
 
@@ -700,10 +826,11 @@ local function barTooltipShow()
 
   if this.glow then this.glow:Show() end
 
-  if config[wid].view == 6 or config[wid].view == 9 then
+  if config[wid].view == 6 or config[wid].view == 9 or config[wid].view == 11 then
     local entry = segment[this.unit]
     local interrupts = config[wid].view == 9
-    GameTooltip:AddLine(this.title .. ": " .. entry._sum .. (interrupts and " interrupts" or " dispels"))
+    local side = window.CCSide(config[wid])
+    GameTooltip:AddLine(this.title .. ": " .. entry._sum .. (side and (side == "Done" and " crowd control" or " broken") or interrupts and " interrupts" or " dispels"))
     local function Breakdown(title, counts)
       GameTooltip:AddLine(title)
       local count = 0
@@ -713,7 +840,12 @@ local function barTooltipShow()
         GameTooltip:AddDoubleLine(name, tostring(value))
       end
     end
-    if interrupts then
+    if side then
+      if side == "Done" and entry._time then GameTooltip:AddDoubleLine("|cffffffffTotal time", "|cffffffff" .. SecondsToTime(math.floor(entry._time))) end
+      Breakdown(side == "Done" and "Spells" or "What was broken", entry._auras)
+      if side == "Broken" then Breakdown("Broken with", entry._abilities) end
+      Breakdown("Enemies", entry._players)
+    elseif interrupts then
       Breakdown("Interrupted spells", entry._auras)
       Breakdown("Interrupt abilities", entry._abilities)
       Breakdown("Interrupted enemies", entry._players)
@@ -725,6 +857,8 @@ local function barTooltipShow()
     GameTooltip:Show()
     return
   end
+
+  if config[wid].view == 10 then return window.DeathTooltip(this.title, segment[this.unit]) end
 
   -- threat: the server's numbers for the current target
   if config[wid].view == 5 then
@@ -746,7 +880,12 @@ local function barTooltipShow()
       GameTooltip:AddDoubleLine("|cffffffffOf pull threshold", "|cffffffff" .. window.FormatThreatPercent(entry._perc) .. "%")
       GameTooltip:AddDoubleLine("|cffffffffThreat Per Second", "|cffffffff" .. window.FormatRate(entry._tps))
       if entry._tank then GameTooltip:AddLine("|cffffd100Has aggro (server displays 100%)") end
-      GameTooltip:AddLine(entry._melee and "|cffaaaaaaMelee range: pulls at 110%" or "|cffaaaaaaRanged: pulls at 130%")
+      if entry._estimate then
+        GameTooltip:AddLine("|cffaaaaaaAn estimate from its damage and abilities like Growl.")
+        GameTooltip:AddLine("|cffaaaaaaThe server doesn't list this pet.")
+      else
+        GameTooltip:AddLine(entry._melee and "|cffaaaaaaMelee range: pulls at 110%" or "|cffaaaaaaRanged: pulls at 130%")
+      end
     end
     GameTooltip:Show()
     return
@@ -771,6 +910,9 @@ local function barTooltipShow()
 
     GameTooltip:AddDoubleLine("|cffffffffHealing", "|cffffffff" .. evalue)
     GameTooltip:AddDoubleLine("|cffaaaaaaOverheal", "|cffcc8888+" .. value - evalue)
+    local absorb, guess = segment[this.unit]._absorb, segment[this.unit]._guess
+    if absorb then GameTooltip:AddDoubleLine("|cffaaaaaaAbsorbed by shields", "|cffaaaaaa" .. absorb) end
+    if guess then GameTooltip:AddDoubleLine("|cffaaaaaaEstimated, several shields", "|cffaaaaaa" .. guess) end
     GameTooltip:AddLine(" ")
     GameTooltip:AddDoubleLine("|cffffffffHealing Per Second", "|cffffffff" .. epersec)
     GameTooltip:AddDoubleLine("|cffaaaaaaOverheal Per Second", "|cffcc8888+" .. persec - epersec)
@@ -849,7 +991,7 @@ local function barScrollWheel()
   this:Refresh()
 end
 
-local function ResetData()
+local function ResetData(keep_fights)
   for setting in pairs(parser.views) do parser:ClearView(setting) end
 
   -- clear overall damage data
@@ -878,10 +1020,46 @@ local function ResetData()
 
   -- reset the fight timers too
   parser:ResetFight(true)
-  if ShaguDPS.fights then ShaguDPS.fights:Reset() end
+  if ShaguDPS.fights and keep_fights ~= true then ShaguDPS.fights:Reset() end
 
   -- reload all windows
   window.Refresh()
+end
+
+window.ResetData = ResetData
+
+-- The color of a bar: the class, or your own neon one on the threat list. That one is
+-- drawn without the bar texture, which would darken it, and its text always has an
+-- outline to stay readable.
+window.PaintBar = function(bar, view, name, color)
+  local own = view == 5 and name == UnitName("player") and ShaguDPS.own_colors[config.threat_self] or nil
+  if (own and true or nil) ~= bar.neon then
+    bar.neon = own and true or nil
+    bar:SetStatusBarTexture(own and "Interface\\BUTTONS\\WHITE8X8" or textures[config.texture] or textures[1])
+    for _, field in pairs({ "textLeft", "textRight", "textRate", "textPercent" }) do
+      skin.BarFont(bar[field], own and "OUTLINE")
+    end
+  end
+  if own then
+    bar:SetStatusBarColor(own[1], own[2], own[3], 1)
+  else
+    bar:SetStatusBarColor(color.r, color.g, color.b, 1)
+  end
+end
+
+-- the windows can be hidden by hand, or out of combat (see extras.lua)
+window.Visible = function()
+  return config.visible == 1 and not window.away
+end
+
+-- your place when you rank below the last row, which then becomes yours
+window.OwnRow = function(self, keys, last, count)
+  local wconfig = config[self:GetID()]
+  if config.show_self ~= 1 or self.peek or self.scroll ~= 0 or last < 2 or wconfig.view == 8 then return end
+  local me = UnitName("player")
+  for i = last + 1, count do
+    if keys[i] == me then return i end
+  end
 end
 
 local function CreateBar(parent, i, background)
@@ -889,6 +1067,7 @@ local function CreateBar(parent, i, background)
   parent.bars[i] = parent.bars[i] or CreateFrame("StatusBar", prefix .. "Bar" .. i, parent)
   parent.bars[i].parent = parent
 
+  parent.bars[i].neon = nil
   parent.bars[i]:SetStatusBarTexture(textures[config.texture] or textures[1])
   parent.bars[i]:SetPoint("TOPLEFT", parent, "TOPLEFT", 2, -config.height * (i-1) - 22)
   parent.bars[i]:SetPoint("TOPRIGHT", parent, "TOPRIGHT", -2, -config.height * (i-1) - 22)
@@ -1091,6 +1270,8 @@ local function GetData(unitdata, values)
   values.effective_short = short(values.effective_value)
   values.effective_persecond_short = window.FormatRate(values.effective_value / ctime(unitdata))
   values.uneffective_short = short(values.uneffective_value)
+  local time = unitdata._time and math.floor(unitdata._time + .5)
+  values.cause = unitdata._cause or time and string.format("%d:%02d", math.floor(time / 60), math.mod(time, 60)) or "-"
 
   -- check pet and detect owner/unit names
   local unitClasses = ShaguDPS.testMode and previewClasses or data.classes
@@ -1176,7 +1357,7 @@ local function Refresh(self, force, report)
   -- config changes
   if force then
     skin.MeterPalette(self)
-    if config.visible == 1 then
+    if window.Visible() then
       self:Show()
     else
       self:Hide()
@@ -1223,6 +1404,8 @@ local function Refresh(self, force, report)
     self["btn" .. template.button].caption:SetTextColor(1,.9,0,1)
     if config[wid].view == 6 then
       self[config[wid].dispels_received == 1 and "btnReceived" or "btnDone"].caption:SetTextColor(1,.9,0,1)
+    elseif config[wid].view == 11 then
+      self["btnCC" .. window.CCSide(config[wid])].caption:SetTextColor(1,.9,0,1)
     end
 
     -- a history fight that was dropped from the list falls back to current
@@ -1269,7 +1452,9 @@ local function Refresh(self, force, report)
   if config[wid].segment == 2 and not fight then config[wid].segment = 1 end
 
   if ShaguDPS.testMode then
-    self.segment = PreviewSegment(config[wid].view, config[wid].dispels_received == 1)
+    self.segment = PreviewSegment(config[wid].view, config[wid].dispels_received == 1, config[wid].cc_broken == 1)
+  elseif config[wid].view == 11 then
+    self.segment = window.CCSegment(config[wid], fight)
   elseif config[wid].view == 6 then
     self.segment = window.GetDispelSegment(config[wid], fight)
   elseif template.data and fight then
@@ -1286,6 +1471,8 @@ local function Refresh(self, force, report)
     caption = ShaguDPS.testMode and "Test Target" or ShaguDPS.threat and ShaguDPS.threat.target or "No Target"
   elseif config[wid].view == 6 then
     caption = (config[wid].dispels_received == 1 and "Received: " or "Done: ") .. caption
+  elseif config[wid].view == 11 then
+    caption = window.CCSide(config[wid]) .. ": " .. caption
   end
   window.FitTitle(self, caption, template.button, force)
 
@@ -1311,6 +1498,7 @@ local function Refresh(self, force, report)
   if report then
     local name = template.name
     if config[wid].view == 6 then name = name .. (config[wid].dispels_received == 1 and " Received" or " Done") end
+    if config[wid].view == 11 then name = name .. " " .. window.CCSide(config[wid]) end
     local seg = SegmentName(config[wid])
     if config[wid].segment == 2 then
       local f = ShaguDPS.fights:Get(config[wid].fight)
@@ -1355,8 +1543,10 @@ local function Refresh(self, force, report)
   end
 
   -- only the units that get a bar (or a chat line) need their values read
+  local own = not report and window.OwnRow(self, keys, last, count)
   for i = first, last do
-    local name = keys[i]
+    local place = i == last and own or i
+    local name = keys[place]
     local unitdata = self.segment[name]
 
     -- attach name to values
@@ -1386,21 +1576,21 @@ local function Refresh(self, force, report)
         self.bars[bar].lowerBar:Hide()
       end
 
-      self.bars[bar]:SetStatusBarColor(self.values.color.r, self.values.color.g, self.values.color.b, 1)
-      self.bars[bar].label = i .. ". " .. self.values.name
+      window.PaintBar(self.bars[bar], config[wid].view, name, self.values.color)
+      self.bars[bar].label = place .. ". " .. self.values.name
       window.UpdateClassIcon(self.bars[bar], self.values.class)
 
       local row = self.bars[bar]
       local view = config[wid].view
-      local showRate = (view == 5 and config.show_tps == 1) or (view ~= 5 and config.show_dps == 1)
-      local showPct = config.show_percent == 1
+      local showRate, showPct = window.ShowsNumbers(config[wid])
 
-      row.textRight:SetText(self.values[a[1]])
+      row.textRight:SetText((unitdata._estimate and "~" or "") .. self.values[a[1]])
       local rate = (template.rate and showRate) and "(" .. self.values[a[2]] .. " " .. template.rate .. ")" or ""
       if unitdata._pull then rate = (unitdata._left and showRate) and "(+" .. short(unitdata._left) .. ")" or "" end
+      if template.cause then rate = showRate and self.values.cause ~= "-" and "(" .. self.values.cause .. ")" or "" end
       row.textRate:SetText(rate)
       local percentage = unitdata._pull and self.values.threat_perc or self.values[a[3]]
-      row.textPercent:SetText(showPct and ("[" .. percentage .. "%]") or "")
+      row.textPercent:SetText(showPct and not template.cause and ("[" .. percentage .. "%]") or "")
       for column, field in pairs({"textRight", "textRate", "textPercent"}) do
         local w = math.ceil(row[field]:GetStringWidth())
         if w > 0 then columnWidths[column] = math.max(columnWidths[column], w + 1) end
@@ -1725,7 +1915,7 @@ window.UpdateHook = function(frame)
   if frame.peek then return end
   local show
   local left = frame:GetLeft()
-  if left and not frame.dragging and not frame.sizing and not frame.btnCurrent:IsShown() and not frame.btnDamage:IsShown() then
+  if left and not frame.dragging and not frame.sizing and not frame.btnCurrent:IsShown() and not frame.btnDamage:IsShown() and not frame.btnPercent:IsShown() and not frame.btnRate:IsShown() then
     local x, y = CursorPosition(frame)
     local top = frame:GetTop()
     if x >= left and x <= frame:GetRight() and y >= top - 22 and y <= top + 14 then
@@ -2012,10 +2202,16 @@ local function CreateWindow(wid)
   skin.Text(frame.btnMode.caption, 9)
   frame.btnMode.caption:SetText("Mode: Damage")
   skin.Center(frame.btnMode.caption)
-  frame.btnMode.tooltip = { "Select Mode", "|cffffffffMore modes can be turned on in the settings" }
+  frame.btnMode.tooltip = {
+    "Select Mode",
+    { "|cffffffffClick", "|cffaaaaaaMore modes can be turned on in the settings" },
+    { "|cffffffffRight-Click", "|cffaaaaaaNumbers on the bars of this window" },
+  }
+  frame.btnMode:RegisterForClicks("LeftButtonUp", "RightButtonUp")
   frame.btnMode:SetScript("OnEnter", btnEnter)
   frame.btnMode:SetScript("OnLeave", btnLeave)
   frame.btnMode:SetScript("OnClick", function()
+    if arg1 == "RightButton" then return window.ToggleNumbers(frame) end
     local open = frame.btnDamage:IsShown()
     CloseMenus(frame)
     if not open then
@@ -2040,17 +2236,19 @@ local function CreateWindow(wid)
 
     button.caption = button:CreateFontString("ShaguDPS"..name.."Title", "OVERLAY", "GameFontWhite")
     skin.Text(button.caption, 9)
-    button.caption:SetText(name)
+    button.caption:SetText(template[5] or name)
     skin.Center(button.caption)
     button.tooltip = { template[2], template[3] }
     button:SetScript("OnEnter", btnEnter)
     button:SetScript("OnLeave", btnLeave)
     button:SetScript("OnClick", function()
       if name == "Fights" or name == "Wipes" then return frame:ToggleFightList(name == "Wipes") end
+      if template[4] == "numbers" then return window.SetNumbers(frame, name) end
 
       config[frame:GetID()][template[4]] = template[1]
       if template[4] == "view" then config[frame:GetID()].resume = nil end
       if template[4] == "dispels_received" then config[frame:GetID()].view = 6 end
+      if template[4] == "cc_broken" then config[frame:GetID()].view = 11 end
 
       frame.scroll = 0
       frame:Refresh(true)
@@ -2191,7 +2389,7 @@ local function CreateWindow(wid)
           config[i] = {
             width = config[1].width, bars = config[1].bars,
             view = config[1].view, segment = config[1].segment,
-            dispels_received = config[1].dispels_received,
+            dispels_received = config[1].dispels_received, cc_broken = config[1].cc_broken,
           }
 
           ShaguDPS.window[i] = CreateWindow(i)
@@ -2460,6 +2658,9 @@ window.ApplyClassic = function(frame)
 
   frame.menuSegment = MenuPanel(frame.btnCurrent)
   frame.menuView = MenuPanel(frame.btnDamage)
+  frame.menuNumbers = MenuPanel(frame.btnPercent)
+  frame.btnRate:SetScript("OnShow", function() frame.menuNumbers:Show() end)
+  frame.btnRate:SetScript("OnHide", function() frame.menuNumbers:Hide() end)
 
   for name in pairs(menubuttons) do
     local button = frame["btn" .. name]

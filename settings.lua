@@ -74,6 +74,8 @@ local function OnConfigChanged(entry)
     window.Refresh(true)
     if settings.sliders then settings.sliders.font_size:SetValue(config.font_size) end
     if settings.selectors then settings.selectors.height:change() end
+  elseif entry == "minimap" then
+    ShaguDPS.minimap.Update()
   elseif entry == "lock" then
     window.LockAll(config.lock)
   elseif entry == "view_threat" or entry == "threat_warning" then
@@ -81,7 +83,7 @@ local function OnConfigChanged(entry)
   elseif entry == "threat_sound" or entry == "threat_flash" then
     -- play it once when it is turned on
     ShaguDPS.threat:Alert(entry == "threat_sound" and config[entry], entry == "threat_flash" and config[entry])
-  elseif parser.views[entry] then
+  elseif parser.views[entry] or entry == "absorbs" or entry == "threat_pets" then
     parser:UpdateViews()
   elseif entry == "saved_fights" or entry == "saved_wipes" then
     ShaguDPS.fights:Trim()
@@ -96,6 +98,44 @@ local function RowY(self)
   return -self.top - (self.entries - 1) * ROW
 end
 
+-- A number to type in. Enter or a click elsewhere keeps it, Escape puts the old one
+-- back, and a number outside the limits becomes the nearest one that is allowed.
+local limits = { height = { 1, 99 }, spacing = { 0, 20 } }
+local function CreateNumber(parent, minimum, maximum, get, set)
+  local box = CreateFrame("EditBox", nil, parent)
+  box:SetAutoFocus(false)
+  box:SetNumeric(true)
+  box:SetMaxLetters(3)
+  box:SetWidth(28)
+  box:SetHeight(16)
+  box:SetJustifyH("CENTER")
+  skin.Text(box, 10)
+  box:SetTextColor(1, 1, 1, 1)
+
+  local typing
+  box:SetScript("OnEditFocusGained", function()
+    typing = true
+    box:SetTextColor(1, .82, 0, 1)
+    box:HighlightText()
+  end)
+  box:SetScript("OnEditFocusLost", function()
+    local value = typing and tonumber(box:GetText())
+    typing = nil
+    box:SetTextColor(1, 1, 1, 1)
+    box:HighlightText(0, 0)
+    if value then set(math.max(minimum, math.min(maximum, math.floor(value)))) end
+    box:SetText(get())
+  end)
+  box:SetScript("OnEnterPressed", function() box:ClearFocus() end)
+  box:SetScript("OnTabPressed", function() box:ClearFocus() end)
+  box:SetScript("OnEscapePressed", function()
+    typing = nil
+    box:ClearFocus()
+  end)
+  box:SetScript("OnHide", function() box:ClearFocus() end)
+  return box
+end
+
 local function CreateSelector(self, values, entry)
   local classic = ShaguDPS.classic
   local input = CreateFrame("Frame", nil, self)
@@ -106,7 +146,7 @@ local function CreateSelector(self, values, entry)
 
   input:Hide()
   input:SetHeight(18)
-  input:SetWidth(values and 176 or 54)
+  input:SetWidth(values and 176 or classic and 66 or 54)
   input:SetPoint("TOPRIGHT", self, "TOPRIGHT", classic and -16 or -8, RowY(self) - 1)
   input:SetScript("OnShow", function() input:change() end)
 
@@ -121,11 +161,22 @@ local function CreateSelector(self, values, entry)
   input.texture:SetPoint("BOTTOMRIGHT", input, "BOTTOMRIGHT", classic and -18 or -13, 3)
   input.texture:SetVertexColor(.8, .4, .2)
 
-  input.caption = input:CreateFontString(nil, "OVERLAY", "GameFontWhite")
-  input.caption:SetPoint("TOPLEFT", input, "TOPLEFT", classic and 18 or 13, 0)
-  input.caption:SetPoint("BOTTOMRIGHT", input, "BOTTOMRIGHT", classic and -18 or -13, 0)
-  if classic then skin.Font(input.caption, 10) else skin.Text(input.caption, 10) end
-  input.caption:SetText("Select")
+  local low, high = limits[entry] and limits[entry][1], limits[entry] and limits[entry][2]
+  if values then
+    input.caption = input:CreateFontString(nil, "OVERLAY", "GameFontWhite")
+    input.caption:SetPoint("TOPLEFT", input, "TOPLEFT", classic and 18 or 13, 0)
+    input.caption:SetPoint("BOTTOMRIGHT", input, "BOTTOMRIGHT", classic and -18 or -13, 0)
+    if classic then skin.Font(input.caption, 10) else skin.Text(input.caption, 10) end
+    input.caption:SetText("Select")
+  else
+    input.caption = CreateNumber(input, low, high, function() return config[entry] end, function(value)
+      if value == config[entry] then return end
+      config[entry] = value
+      input:change()
+      OnConfigChanged(entry)
+    end)
+    input.caption:SetPoint("CENTER", input, "CENTER", 0, 0)
+  end
 
   local function Arrow(dir)
     local button = CreateFrame("Button", nil, input)
@@ -172,7 +223,11 @@ local function CreateSelector(self, values, entry)
   input.change = function(self, mod)
     local value = config[self.entry] or 1
 
-    if mod and (not self.values or self.values[value + mod]) then
+    local function Allowed(number)
+      if self.values then return self.values[number] end
+      return number >= low and number <= high
+    end
+    if mod and Allowed(value + mod) then
       config[self.entry] = math.ceil(value + mod)
     end
 
@@ -184,8 +239,8 @@ local function CreateSelector(self, values, entry)
       self.caption:SetText(current)
     end
 
-    SetEnabled(self.right, not self.values or self.values[current + 1])
-    SetEnabled(self.left, not self.values or self.values[current - 1])
+    SetEnabled(self.right, Allowed(current + 1))
+    SetEnabled(self.left, Allowed(current - 1))
 
     if self.entry == "texture" then
       local texture = textures[current]
@@ -194,6 +249,12 @@ local function CreateSelector(self, values, entry)
       else
         self.texture:SetTexture()
       end
+    end
+
+    if self.entry == "threat_self" then
+      local color = ShaguDPS.own_colors[current]
+      self.texture:SetTexture(color and "Interface\\BUTTONS\\WHITE8X8" or nil)
+      if color then self.texture:SetVertexColor(color[1], color[2], color[3]) end
     end
 
     window.Refresh(true)
@@ -260,16 +321,22 @@ local function CreateSlider(self, title, entry, maximum, tooltip, minimum, live)
   slider:SetMinMaxValues(minimum or 0, maximum)
   slider:SetValueStep(1)
 
-  slider.caption = self:CreateFontString(nil, "OVERLAY", "GameFontWhite")
+  local Apply
+  slider.caption = CreateNumber(self, minimum or 0, maximum, function() return config[entry] end, function(value)
+    slider:SetValue(value)
+    Apply()
+  end)
   slider.caption:SetPoint("RIGHT", slider, "LEFT", -6, 0)
-  if classic then skin.Font(slider.caption, 10) else skin.Text(slider.caption, 10) end
+  slider.caption:SetBackdrop(backdrop)
+  slider.caption:SetBackdropColor(.1, .1, .1, 1)
+  slider.caption:SetBackdropBorderColor(.4, .4, .4, 1)
 
   local function Load()
     slider:SetValue(config[entry])
     slider.caption:SetText(config[entry])
   end
 
-  local function Apply()
+  Apply = function()
     local value = math.floor(slider:GetValue() + .5)
     if value == config[entry] then return end
     config[entry] = value
@@ -539,7 +606,15 @@ local function Build()
     "The damage done to each enemy, by player." .. needs)
   modes:CreateConfig("Interrupts", "view_interrupts", "boolean",
     "How many casts each player interrupted, and which spells." .. needs)
+  modes:CreateConfig("Deaths", "view_deaths", "boolean",
+    "Who died, and the last hits and heals before it." .. (CLASSIC_CLIENT and "" or " Without ClassicAPI it only counts the deaths."))
+  modes:CreateConfig("Crowd Control", "view_cc", "boolean",
+    "Stuns, sheep, roots and the like on enemies: who did it and for how long, or whose hits broke it." .. needs)
   modes:CreateConfig("Threat Options", nil, "header")
+  modes:CreateConfig("Your Own Bar", "threat_self", { [0] = "Class Color", "Neon Pink", "Neon Green", "Neon Cyan", "Neon Yellow" },
+    "A neon color for yourself on the threat list, so one glance is enough to find your bar.")
+  modes:CreateConfig("Show Pets", "threat_pets", "boolean",
+    "Every pet of the group gets its own bar on the threat list, with its owner behind the name. A ~ marks an estimate, for when the server doesn't list the pet.")
   modes:CreateConfig("Show Players Outside Group", "threat_outsiders", "boolean",
     "Lists everyone who has threat on your target, like the server sends it. Turn it off to see only your group and whoever has aggro.")
   modes:CreateConfig("Near-Pull Warning", "threat_warning", { [0] = "Off", "80%", "85%", "90%", "95%", "100%" })
@@ -551,9 +626,11 @@ local function Build()
   local bars = CreateTab("Bars")
   bars:CreateConfig("Bar Texture", "texture", ShaguDPS.texture_names)
   CreateSlider(bars, "Text Size", "font_size", 20,
-    "Text on the bars. Titles, menus and these settings follow it a little. The bars grow with large text, and a narrow window leaves out numbers to keep the names readable.", 8, true)
+    "Drag the slider or click the number to type one. Titles, menus and these settings follow it a little. The bars grow with large text, and a narrow window leaves out numbers to keep the names readable.", 8, true)
   bars:CreateConfig("Bar Height", "height", "number")
   bars:CreateConfig("Bar Spacing", "spacing", "number")
+  bars:CreateConfig("Always Show Yourself", "show_self", "boolean",
+    "When you rank below the last row, that row shows you, with your own place.")
   bars:CreateConfig("Show Class Icons", "class_icons", "boolean")
   bars:CreateConfig("Show DPS / HPS", "show_dps", "boolean",
     "The number per second on each bar. Chat reports always include it.")
@@ -574,6 +651,11 @@ local function Build()
   windows:CreateConfig("Lock All Windows", "lock", "boolean",
     "Prevents moving and resizing. The lock icon of a window locks only that window.")
 
+  windows:CreateConfig("Minimap Button", "minimap", "boolean",
+    "Click it to show or hide the windows, right-click it for the settings.")
+  windows:CreateConfig("Hide Out Of Combat", "hide_combat", "boolean",
+    "Hides the windows 10 seconds after a fight. They stay while the mouse is on one of them. Click the minimap button or type /sdps toggle to bring them back until the next fight.")
+
   local general = CreateTab("Data")
   general:CreateConfig("Data Source", "source", labels.source)
   settings.status = general:CreateConfig(nil, nil, "status")
@@ -581,6 +663,10 @@ local function Build()
   general:CreateConfig("Track All Nearby Units", "track_all_units", "boolean",
     "Also counts damage and healing of players outside your group.")
   general:CreateConfig("Merge Pets With Owner", "merge_pets", "boolean")
+  general:CreateConfig("Count Absorbs As Healing", "absorbs", "boolean",
+    "Damage that Power Word: Shield and other shields absorb counts for whoever cast the shield. With several shields on one player it can be an estimate; hover over a bar to see how much." .. needs)
+  general:CreateConfig("Offer Reset On Joining", "ask_reset", "boolean",
+    "Asks if you want to start with empty data when you join a group. Saved boss fights stay.")
   CreateSlider(general, "Saved Fights", "saved_fights", 20,
     "How many boss kills to keep. More fights use more memory. Lowering this deletes the oldest ones.")
   CreateSlider(general, "Saved Wipes", "saved_wipes", 20,
@@ -751,6 +837,15 @@ SlashCmdList["SHAGUMETER"] = function(msg, editbox)
     out("  /sdps taken " .. config.view_taken .. " |cffcccccc- Damage Taken mode")
     out("  /sdps targets " .. config.view_targets .. " |cffcccccc- Damage by Target mode")
     out("  /sdps interrupts " .. config.view_interrupts .. " |cffcccccc- Interrupts mode")
+    out("  /sdps deaths " .. config.view_deaths .. " |cffcccccc- Deaths mode")
+    out("  /sdps cc " .. config.view_cc .. " |cffcccccc- Crowd Control mode")
+    out("  /sdps absorbs " .. config.absorbs .. " |cffcccccc- Count absorbs as healing")
+    out("  /sdps pets " .. config.threat_pets .. " |cffcccccc- Threat: show pets")
+    out("  /sdps owncolor " .. config.threat_self .. " |cffcccccc- Threat: your own bar in neon pink, green, cyan or yellow (0: class color)")
+    out("  /sdps self " .. config.show_self .. " |cffcccccc- Always show yourself")
+    out("  /sdps minimap " .. config.minimap .. " |cffcccccc- Button on the minimap")
+    out("  /sdps hide " .. config.hide_combat .. " |cffcccccc- Hide the windows out of combat")
+    out("  /sdps askreset " .. config.ask_reset .. " |cffcccccc- Offer a reset when you join a group")
     out("  /sdps texture " .. config.texture .. " |cffcccccc- Set the statusbar texture")
     out("  /sdps pastel " .. config.pastel .. " |cffcccccc- Use pastel colors")
     out("  /sdps dps " .. config.show_dps .. " |cffcccccc- Show DPS and HPS on the bars")
@@ -792,6 +887,15 @@ SlashCmdList["SHAGUMETER"] = function(msg, editbox)
     taken    = { "view_taken", 0, 1, "Damage Taken mode" },
     targets  = { "view_targets", 0, 1, "Damage by Target mode" },
     interrupts = { "view_interrupts", 0, 1, "Interrupts mode" },
+    deaths   = { "view_deaths", 0, 1, "Deaths mode" },
+    cc       = { "view_cc", 0, 1, "Crowd Control mode" },
+    absorbs  = { "absorbs", 0, 1, "Count absorbs as healing" },
+    pets     = { "threat_pets", 0, 1, "Threat: pets" },
+    owncolor = { "threat_self", 0, 4, "Threat: color of your own bar" },
+    self     = { "show_self", 0, 1, "Always show yourself" },
+    minimap  = { "minimap", 0, 1, "Minimap button" },
+    hide     = { "hide_combat", 0, 1, "Hide out of combat" },
+    askreset = { "ask_reset", 0, 1, "Offer a reset when joining a group" },
     texture  = { "texture", 1, table.getn(textures), "Texture" },
     height   = { "height", 1, 999, "Bar height" },
     textsize = { "font_size", 8, 20, "Text size" },
@@ -806,9 +910,7 @@ SlashCmdList["SHAGUMETER"] = function(msg, editbox)
     ToggleTest()
     p(ShaguDPS.testMode and "Test mode on" or "Test mode off")
   elseif cmd == "toggle" then
-    config.visible = config.visible == 1 and 0 or 1
-    window.Refresh(true)
-    p("Visible: " .. config.visible)
+    p("Visible: " .. (window.Toggle() and 1 or 0))
   elseif cmd == "config" or cmd == "settings" then
     if settings:IsShown() then settings:Hide() else settings:Show() end
   elseif options[cmd] then

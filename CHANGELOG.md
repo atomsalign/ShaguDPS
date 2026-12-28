@@ -6,6 +6,30 @@ validation details for 4.5 and 4.6 are in [docs/](docs/).
 Dates reflect the first appearance of each version in this repository's Git history.
 Older entries remain undated where that history does not establish a date.
 
+## 4.7.3 — 2026-12-28
+
+### Added
+
+- New mode *Deaths*: who died and to what, with the last hits and heals before it. Feign
+  Death does not count.
+- New mode *Crowd Control*: who did it and how long it lasted, or whose hits broke it. A Sap
+  before the pull counts for the fight that follows.
+- Pets on the threat list: every pet of the group has its own bar, like "Wolf (Hunter)". When
+  the server leaves a pet out, the addon estimates its threat from its damage and from Growl,
+  Torment, Suffering and Intimidation. A ~ marks the estimate. Turn it off with *Show Pets*.
+- A minimap button: click to show or hide the windows, right-click for the settings, drag to
+  move it. Hover over it for your own numbers. Turn it off under *Windows*.
+- *Count Absorbs As Healing*: damage that shields absorb counts for whoever cast the shield.
+  Off by default.
+- *Your Own Bar*: on the threat list your bar is neon pink, so you find it at a glance. Also in
+  green, cyan, yellow or your class color.
+- *Always Show Yourself*: when you rank below the last row, that row shows you. Off by default.
+- *Hide Out Of Combat*: the windows fade 10 seconds after a fight. Off by default.
+- *Offer Reset On Joining*: asks for a reset when you join a group. Off by default.
+- Right-click the mode of a window to hide or show DPS, HPS, TPS or percentages in that window
+  only. *Same as Settings* undoes it.
+- Click the number next to a slider, or at *Bar Height* and *Bar Spacing*, to type one.
+
 ## 4.7.1 — 2026-12-27
 
 - Fix: a pet on the threat list had the name of its owner, so that player seemed to be on the

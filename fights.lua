@@ -269,6 +269,7 @@ parser.OnFightEnd = function(duration)
   end
   fight.classes = Classes(segments)
 
+  parser.saved = fight
   fights.next_id = fights.next_id + 1
   table.insert(fights.list, 1, fight)
   fights:Trim()
