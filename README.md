@@ -117,9 +117,9 @@ Nothing is required. On 1.12.1, these give more exact numbers than the chat log:
 - Deaths, CC, absorbs and pets on the threat list are new and hardly tested in raids. Does something look wrong? [Open an issue](../../issues/new) with a screenshot.
 - [How it works](docs/details.md) explains every mode and number.
 
-## 1.14.2 support is experimental
+## Tested on both clients
 
-Damage, healing and threat work in game. Boss kills and long raids are hardly tested there yet, so expect bugs. Type `/console scriptErrors 1` to show errors. Report them on GitHub or Discord with the error text or a screenshot.
+Damage, healing and threat work in game on 1.12.1 and 1.14.2. Long raids and boss kills are hardly tested yet, so expect a bug or two. Type `/console scriptErrors 1` to show errors. Report them on GitHub or Discord with the error text or a screenshot.
 
 ## Credits
 
