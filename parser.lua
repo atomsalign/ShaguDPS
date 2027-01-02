@@ -110,23 +110,29 @@ local function RefreshWindows()
   for _, callback in pairs(parser.callbacks.refresh) do callback() end
 end
 
+-- the enemy of the blow that opened the pending fight
+local opener
+
 local function FightStart(now)
   fight.active = true
   fight.start = fight.pending or now
   fight.last = now
-  fight.hit = fight.pending
-  fight.pending = nil
+  fight.hit = nil
   fight.current = 0
   if parser.OnFightStart then parser.OnFightStart() end
+  if opener and parser.OnBlow then parser.OnBlow(opener) end
+  fight.hit = fight.pending
+  fight.pending, opener = nil, nil
 end
 
 -- Every blow between the group and an enemy. The first one starts the fight's
 -- clock and the last one stops it, so heals and the wait for everyone to leave
 -- combat don't count.
-parser.Engage = function(self)
+parser.Engage = function(self, enemy)
   local now = GetTime()
+  if enemy and fight.active and parser.OnBlow then parser.OnBlow(enemy) end
   if not fight.active then
-    fight.pending = fight.pending or now
+    if not fight.pending then fight.pending, opener = now, enemy end
     return
   end
   if not fight.hit then fight.start = now end
@@ -159,7 +165,7 @@ end
 
 parser.ResetFight = function(self, overall)
   fight.active = nil
-  fight.pending = nil
+  fight.pending, opener = nil, nil
   fight.current = 0
   if overall then fight.total = 0 end
 end
@@ -182,11 +188,13 @@ parser.combat.UpdateState = function(self)
     -- data that came in while nobody was in combat (a heal or a dot after the
     -- fight): close that short segment at its last event
     FightStop(fight.last)
+    -- the heals between two fights don't belong to the next one
+    start_next_segment = true
   end
 
   -- a blow that no fight followed
   if state == "NO_COMBAT" and fight.pending and fight.pending + 5 < GetTime() then
-    fight.pending = nil
+    fight.pending, opener = nil, nil
   end
 end
 
@@ -289,13 +297,42 @@ local function EarlyDeaths()
   return kept
 end
 
+local function ClearSegment()
+  data.damage[1], data.heal[1] = {}, {}
+  for _, keys in pairs(views) do
+    for _, key in ipairs(keys) do data[key][1] = {} end
+  end
+end
+
+-- end the running fight and start the next one without leaving combat
+parser.SplitFight = function(self)
+  FightStop(GetTime())
+  ClearSegment()
+  start_next_segment = nil
+  FightStart(GetTime())
+end
+
+-- Continue the fight of the last session after a quick reload, or close it.
+parser.RestoreFight = function(self, saved)
+  fight.total, fight.current = saved.total or 0, saved.current or 0
+  local since = saved.active and GetTime() - saved.last
+  if since and since >= 0 and since < 120 then
+    fight.active = true
+    fight.start, fight.last, fight.hit = saved.start, saved.last, saved.hit
+    if parser.OnFightResume then parser.OnFightResume() end
+    return
+  end
+  if saved.active then
+    fight.current = math.max(0, (saved.hit or saved.last) - saved.start)
+    fight.total = fight.total + fight.current
+  end
+  start_next_segment = true
+end
+
 local function PrepareSegment(grouped)
   if start_next_segment and grouped then
     local deaths = EarlyDeaths()
-    data.damage[1], data.heal[1] = {}, {}
-    for _, keys in pairs(views) do
-      for _, key in ipairs(keys) do data[key][1] = {} end
-    end
+    ClearSegment()
     if early and early_time + 5 > GetTime() then data.taken[1] = early end
     early = nil
     data.deaths[1] = deaths
@@ -461,7 +498,8 @@ parser.CanRecord = function(self, setting)
 end
 
 parser.ClearView = function(self, setting)
-  for _, key in ipairs(views[setting]) do data[key] = { [0] = {}, [1] = {} } end
+  -- keep the tables themselves: session.lua saves them
+  for _, key in ipairs(views[setting]) do data[key][0], data[key][1] = {}, {} end
   if setting == "view_taken" then early = nil end
 end
 

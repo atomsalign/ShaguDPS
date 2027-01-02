@@ -181,7 +181,8 @@ end
 
 -- Old builds and unavailable target health both report zero overhealing.
 -- A valid positive value proves this runtime implements the newer accounting.
-local observed_overhealing = false
+-- ClassicAPI 1.23.2 and the combat log of 1.14.2 are known to have it.
+local observed_overhealing = CLASSIC_CLIENT or (CLASSIC_API_VERSION or 0) >= 12302
 cleu.SPELL_HEAL = function(source, target)
   local amount, over = arg15, arg16
   local effective
@@ -245,7 +246,9 @@ local function CountTaken()
 end
 
 local function CLEUEvent()
-  if blows[arg2] and not arg3 and IsBlow(arg6, arg10) then parser:Engage() end
+  if blows[arg2] and not arg3 and IsBlow(arg6, arg10) then
+    parser:Engage(IsGrouped(arg6) and arg8 or arg4)
+  end
 
   if config.view_taken == 1 then CountTaken() end
 
@@ -255,8 +258,10 @@ local function CLEUEvent()
   local source = CLEUSource(arg4, arg5, arg6)
   if not source then return end
 
-  -- damage to the own group, mostly during mind control, is no damage done
+  -- damage to the own group, mostly during mind control, or to the pet that deals
+  -- it, like on Magmadar, is no damage done
   local damage = handler ~= cleu.SPELL_HEAL
+  if damage and arg4 == arg8 then return end
   if damage and IsMember(arg8, arg9, arg10) then return end
 
   local counted = handler(source, arg9 or UNKNOWN)

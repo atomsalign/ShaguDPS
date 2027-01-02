@@ -51,9 +51,9 @@ end
 local fight_time = nil
 local preview, previewClasses
 
-local function PreviewSegment(view, received, broken)
+local function PreviewSegment(view, received, broken, tanking)
   if not preview then
-    preview = { [1] = {}, [3] = {}, [5] = {}, [6] = {}, [7] = {}, [8] = {}, [9] = {}, [10] = {}, [11] = {}, received = {}, broken = {} }
+    preview = { [1] = {}, [3] = {}, [5] = {}, [6] = {}, [7] = {}, [8] = {}, [9] = {}, [10] = {}, [11] = {}, received = {}, broken = {}, tanking = {} }
     previewClasses = {}
     local names = { "Aldric", "Brighthammer", "Cinderweaver", "Dawnkeeper", "Evergreen",
       "Frostwhisper", "Grimfang", "Hazelwind", "Ironwood", "Juniper", "Kestrel", "Lightwarden" }
@@ -91,6 +91,9 @@ local function PreviewSegment(view, received, broken)
       preview.received[name] = { _sum = i, _ctime = 60,
         _auras = { ["Sample curse"] = i }, _abilities = { ["Remove Curse"] = i } }
     end
+    for i = 1, 4 do
+      preview.tanking[i] = { _sum = 115 - i * 25, _perc = 115 - i * 25, _ctime = 60, _mob = "Sample Enemy " .. i, _next = names[i + 4] }
+    end
     -- you are on the threat list too, to see your own color
     local me = UnitName("player")
     local _, class = UnitClass("player")
@@ -100,6 +103,7 @@ local function PreviewSegment(view, received, broken)
     end
     preview[5]["Pull Aggro"] = { _sum = 20150, _ctime = 60, _perc = 100, _pull = true, _left = 6650 }
   end
+  if view == 5 and tanking then return preview.tanking end
   if view == 6 and received then return preview.received end
   if view == 11 and broken then return preview.broken end
   return preview[view]
@@ -495,6 +499,11 @@ local menubuttons = {
   ["Wipes"]    = { 2, "Boss Wipes",       "|cffffffffPick a past boss wipe",  "segment" },
   ["Overall"]  = { 0, "Overall Segment",  "|cffffffffShow all fights",       "segment" },
 
+  -- the lists of the threat mode
+  ["Target"]   = { 1, "Threat on Your Target", "|cffffffffThe threat list of your own target", "threat" },
+  ["Tanking"]  = { 2, "Mobs You Are Tanking", "|cffffffffWho is closest to pulling each mob on you", "threat" },
+  ["Follow"]   = { 3, "Follow a Player",  "|cffffffffThe threat on someone else's target; target the tank first", "threat" },
+
   -- modes
   ["Damage"]   = { 1, "Damage Mode",      "|cffffffffDamage done and damage per second", "view" },
   ["Heal"]     = { 3, "Heal Mode",        "|cffffffffHealing done and heal per second",  "view" },
@@ -516,7 +525,8 @@ local menubuttons = {
   ["Default"]  = { nil, "This Window",    "|cffffffffFollow the switches in the settings again", "numbers" },
 }
 
-local function SegmentMenu()
+local function SegmentMenu(wconfig)
+  if wconfig.view == 5 then return { "Target", "Tanking", "Follow" } end
   local menu = { "Current" }
   if config.saved_fights > 0 then table.insert(menu, "Fights") end
   if config.saved_wipes > 0 then table.insert(menu, "Wipes") end
@@ -569,7 +579,7 @@ end
 
 -- entries of a menu are as wide as its longest name
 window.FitMenus = function(self)
-  local widest = { segment = 50, view = 68, numbers = 68 }
+  local widest = { segment = 50, threat = 50, view = 68, numbers = 68 }
   for name, entry in pairs(menubuttons) do
     local kind = widest[entry[4]] and entry[4] or "view"
     widest[kind] = math.max(widest[kind], self["btn" .. name].caption:GetStringWidth() + 12)
@@ -864,7 +874,10 @@ local function barTooltipShow()
   if config[wid].view == 5 then
     local entry = segment[this.unit]
     GameTooltip:AddLine(this.title .. ":")
-    if entry._pull then
+    if entry._mob then
+      GameTooltip:AddDoubleLine("|cffffffffClosest to pulling it", "|cffffffff" .. entry._next)
+      GameTooltip:AddDoubleLine("|cffffffffOf pull threshold", "|cffffffff" .. window.FormatThreatPercent(entry._perc) .. "%")
+    elseif entry._pull then
       local threshold = entry._minimum and (entry._minimum .. "-" .. entry._sum) or entry._sum
       GameTooltip:AddDoubleLine("|cffffffffYou pull aggro at", "|cffff4040" .. threshold)
       if entry._left then
@@ -1050,6 +1063,32 @@ end
 -- the windows can be hidden by hand, or out of combat (see extras.lua)
 window.Visible = function()
   return config.visible == 1 and not window.away
+end
+
+-- which list a threat window shows: nil for the own target, or "tanking" or "follow"
+window.ThreatList = function(wconfig)
+  if wconfig.view ~= 5 then return end
+  return wconfig.threat == 2 and "tanking" or wconfig.threat == 3 and "follow" or nil
+end
+
+window.ThreatCaption = function(list)
+  if list == "tanking" then return "Tanking" end
+  if ShaguDPS.testMode then return "Test Target" end
+  if list == "follow" then return config.follow and "Follow: " .. config.follow or "Follow" end
+  return ShaguDPS.threat and ShaguDPS.threat.target or "No Target"
+end
+
+window.ThreatHint = function(list)
+  if list == "tanking" then return ShaguDPS.threat:GetTankingStatus() end
+  return (list == "follow" and ShaguDPS.follow or ShaguDPS.threat):GetStatus()
+end
+
+-- a tanked mob: its name, the closest player and a color from green to red
+window.TankedMob = function(values, entry)
+  local color, part = values.color, math.min(1, entry._perc / 100)
+  color.r, color.g, color.b = math.min(.9, part * 1.8), math.min(.75, (1 - part) * 1.5), .1
+  values.name, values.class, values.value_short = entry._mob, nil, entry._next
+  values.best = 100
 end
 
 -- your place when you rank below the last row, which then becomes yours
@@ -1436,6 +1475,10 @@ local function Refresh(self, force, report)
     -- every bar gets the new looks, also the ones that are empty right now
     for i in pairs(self.bars) do CreateBar(self, i) end
     window.FitMenus(self)
+    if config[wid].view == 5 then
+      self[({ [2] = "btnTanking", [3] = "btnFollow" })[config[wid].threat] or "btnTarget"].caption:SetTextColor(1,.9,0,1)
+    end
+    if ShaguDPS.follow then ShaguDPS.follow:Update() end
 
     self:SetWidth(math.max(MIN_WIDTH, config[wid].width or MIN_WIDTH))
     self:SetHeight(config.height * bars + 22 + (bars == 0 and 2 or 3))
@@ -1451,8 +1494,9 @@ local function Refresh(self, force, report)
   local fight = config[wid].segment == 2 and ShaguDPS.fights and ShaguDPS.fights:ForWindow(config[wid])
   if config[wid].segment == 2 and not fight then config[wid].segment = 1 end
 
+  local list = window.ThreatList(config[wid])
   if ShaguDPS.testMode then
-    self.segment = PreviewSegment(config[wid].view, config[wid].dispels_received == 1, config[wid].cc_broken == 1)
+    self.segment = PreviewSegment(config[wid].view, config[wid].dispels_received == 1, config[wid].cc_broken == 1, list == "tanking")
   elseif config[wid].view == 11 then
     self.segment = window.CCSegment(config[wid], fight)
   elseif config[wid].view == 6 then
@@ -1462,13 +1506,13 @@ local function Refresh(self, force, report)
   elseif template.data then
     self.segment = data[template.data][(config[wid].segment or 0)]
   elseif config[wid].view == 5 then
-    self.segment = data.threat
+    self.segment = list and data[list] or data.threat
   end
 
-  -- threat has no segments: the segment button names the target instead
+  -- threat has no segments: the segment button names the target or the list instead
   local caption = SegmentName(config[wid])
   if config[wid].view == 5 then
-    caption = ShaguDPS.testMode and "Test Target" or ShaguDPS.threat and ShaguDPS.threat.target or "No Target"
+    caption = window.ThreatCaption(list)
   elseif config[wid].view == 6 then
     caption = (config[wid].dispels_received == 1 and "Received: " or "Done: ") .. caption
   elseif config[wid].view == 11 then
@@ -1485,7 +1529,7 @@ local function Refresh(self, force, report)
     if template.empty then
       window.SetHint(self, window.ViewStatus(template, config[wid], fight) or template.empty)
     else
-      window.SetHint(self, ShaguDPS.threat:GetStatus())
+      window.SetHint(self, window.ThreatHint(list))
     end
     self.hint:Show()
   elseif self.hint then
@@ -1499,8 +1543,8 @@ local function Refresh(self, force, report)
     local name = template.name
     if config[wid].view == 6 then name = name .. (config[wid].dispels_received == 1 and " Received" or " Done") end
     if config[wid].view == 11 then name = name .. " " .. window.CCSide(config[wid]) end
-    local seg = SegmentName(config[wid])
-    if config[wid].segment == 2 then
+    local seg = list == "tanking" and "Tanking" or list == "follow" and (ShaguDPS.follow.mob or "Follow") or SegmentName(config[wid])
+    if not list and config[wid].segment == 2 then
       local f = ShaguDPS.fights:Get(config[wid].fight)
       seg = seg .. (f.kill and " (kill, " or " (wipe, ") .. SecondsToTime(math.floor(f.duration)) .. ")"
     end
@@ -1526,6 +1570,7 @@ local function Refresh(self, force, report)
   end
 
   self.values = self.GetCaps(self.segment, self.values)
+  if list == "tanking" then self.values.best = 100 end
   -- Threat bypasses paint caching; its percentages/TPS can change independently.
   local keys, count
   if cache then keys, count = cache.keys, cache.count else
@@ -1539,7 +1584,7 @@ local function Refresh(self, force, report)
   local columnWidths = {0, 0, 0}
   local smoothTarget
   if config[wid].view == 5 then
-    smoothTarget = UnitGUID and UnitGUID("target") or UnitName("target")
+    smoothTarget = list or UnitGUID and UnitGUID("target") or UnitName("target")
   end
 
   -- only the units that get a bar (or a chat line) need their values read
@@ -1554,6 +1599,7 @@ local function Refresh(self, force, report)
 
     -- load data values of the current unit
     self.values = self.GetData(unitdata, self.values)
+    if unitdata._mob then window.TankedMob(self.values, unitdata) end
 
     local a = template.bar_string_params
     local bar = i - self.scroll
@@ -1588,8 +1634,9 @@ local function Refresh(self, force, report)
       local rate = (template.rate and showRate) and "(" .. self.values[a[2]] .. " " .. template.rate .. ")" or ""
       if unitdata._pull then rate = (unitdata._left and showRate) and "(+" .. short(unitdata._left) .. ")" or "" end
       if template.cause then rate = showRate and self.values.cause ~= "-" and "(" .. self.values.cause .. ")" or "" end
+      if unitdata._mob then rate, showPct = "", true end
       row.textRate:SetText(rate)
-      local percentage = unitdata._pull and self.values.threat_perc or self.values[a[3]]
+      local percentage = (unitdata._pull or unitdata._mob) and self.values.threat_perc or self.values[a[3]]
       row.textPercent:SetText(showPct and not template.cause and ("[" .. percentage .. "%]") or "")
       for column, field in pairs({"textRight", "textRate", "textPercent"}) do
         local w = math.ceil(row[field]:GetStringWidth())
@@ -1608,6 +1655,8 @@ local function Refresh(self, force, report)
         chat = string.format("%s%s [%s%%]", self.values.value_short,
           unitdata._left and " (+" .. short(unitdata._left) .. ")" or "", self.values.threat_perc)
       end
+
+      if unitdata._mob then chat = string.format("%s [%s%%]", unitdata._next, self.values.threat_perc) end
 
       announce(i .. ". " .. self.values.name .. " " .. chat)
     end
@@ -1915,7 +1964,7 @@ window.UpdateHook = function(frame)
   if frame.peek then return end
   local show
   local left = frame:GetLeft()
-  if left and not frame.dragging and not frame.sizing and not frame.btnCurrent:IsShown() and not frame.btnDamage:IsShown() and not frame.btnPercent:IsShown() and not frame.btnRate:IsShown() then
+  if left and not frame.dragging and not frame.sizing and not frame.btnCurrent:IsShown() and not frame.btnTarget:IsShown() and not frame.btnDamage:IsShown() and not frame.btnPercent:IsShown() and not frame.btnRate:IsShown() then
     local x, y = CursorPosition(frame)
     local top = frame:GetTop()
     if x >= left and x <= frame:GetRight() and y >= top - 22 and y <= top + 14 then
@@ -2176,16 +2225,15 @@ local function CreateWindow(wid)
   skin.Text(frame.btnSegment.caption, 9)
   frame.btnSegment.caption:SetText("Overall")
   skin.Center(frame.btnSegment.caption)
-  frame.btnSegment.tooltip = { "Select Segment", "|cffffffffPick the fight to show" }
+  frame.btnSegment.tooltip = { "Select Segment", "|cffffffffPick what to show" }
   frame.btnSegment:SetScript("OnEnter", btnEnter)
   frame.btnSegment:SetScript("OnLeave", btnLeave)
   frame.btnSegment:SetScript("OnClick", function()
-    local open = frame.btnCurrent:IsShown()
+    local open = frame.btnCurrent:IsShown() or frame.btnTarget:IsShown()
     CloseMenus(frame)
-
-    -- the threat view always shows the current target
-    if not open and config[frame:GetID()].view ~= 5 then
-      OpenMenu(frame, SegmentMenu(), frame.btnSegment, frame.menuSegment)
+    if not open then
+      local wconfig = config[frame:GetID()]
+      OpenMenu(frame, SegmentMenu(wconfig), frame.btnSegment, wconfig.view == 5 and frame.menuThreat or frame.menuSegment)
     end
   end)
 
@@ -2228,7 +2276,7 @@ local function CreateWindow(wid)
 
     button:SetFrameStrata("HIGH")
     button:SetHeight(16)
-    button:SetWidth(template[4] == "segment" and 50 or 68)
+    button:SetWidth((template[4] == "segment" or template[4] == "threat") and 50 or 68)
     button:SetBackdrop(backdrop)
     button:SetBackdropColor(.2,.2,.2,1)
     button:SetBackdropBorderColor(.4,.4,.4,1)
@@ -2247,6 +2295,7 @@ local function CreateWindow(wid)
 
       config[frame:GetID()][template[4]] = template[1]
       if template[4] == "view" then config[frame:GetID()].resume = nil end
+      if name == "Follow" then ShaguDPS.follow:Pick() end
       if template[4] == "dispels_received" then config[frame:GetID()].view = 6 end
       if template[4] == "cc_broken" then config[frame:GetID()].view = 11 end
 
@@ -2390,6 +2439,7 @@ local function CreateWindow(wid)
             width = config[1].width, bars = config[1].bars,
             view = config[1].view, segment = config[1].segment,
             dispels_received = config[1].dispels_received, cc_broken = config[1].cc_broken,
+            threat = config[1].threat,
           }
 
           ShaguDPS.window[i] = CreateWindow(i)
@@ -2657,6 +2707,7 @@ window.ApplyClassic = function(frame)
   end
 
   frame.menuSegment = MenuPanel(frame.btnCurrent)
+  frame.menuThreat = MenuPanel(frame.btnTarget)
   frame.menuView = MenuPanel(frame.btnDamage)
   frame.menuNumbers = MenuPanel(frame.btnPercent)
   frame.btnRate:SetScript("OnShow", function() frame.menuNumbers:Show() end)

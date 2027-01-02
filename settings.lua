@@ -654,7 +654,7 @@ local function Build()
   windows:CreateConfig("Minimap Button", "minimap", "boolean",
     "Click it to show or hide the windows, right-click it for the settings.")
   windows:CreateConfig("Hide Out Of Combat", "hide_combat", "boolean",
-    "Hides the windows 10 seconds after a fight. They stay while the mouse is on one of them. Click the minimap button or type /sdps toggle to bring them back until the next fight.")
+    "Hides the windows 10 seconds after a fight. Inside a dungeon, raid or battleground they always stay. They also stay while the mouse is on one of them. Click the minimap button or type /sdps toggle to bring them back until the next fight.")
   windows:CreateConfig("Show Windows", "show_in", { [0] = "Always", "In a Group", "In a Raid", "In an Instance" },
     "Hides the windows everywhere else. A raid is also a group, and an instance is a dungeon, a raid or a battleground. The addon keeps counting. Click the minimap button or type /sdps toggle to bring them back.")
 

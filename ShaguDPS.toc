@@ -2,9 +2,9 @@
 ## Title: |cffffcc00Shagu|cffffffffDPS
 ## Author: Shagu; Duciel (Nampower parser); OEVG2 (4.0); Valsha and Monza (4.7)
 ## Notes: A simple and lightweight DPS and damage meter. Reads ClassicAPI or Nampower combat events when available, the chat combat log otherwise.
-## Version: 4.7.4
+## Version: 4.7.5
 ## OptionalDeps: pfUI
-## SavedVariablesPerCharacter: ShaguDPS_Config, ShaguDPS_Fights
+## SavedVariablesPerCharacter: ShaguDPS_Config, ShaguDPS_Fights, ShaguDPS_Session
 
 # main
 core.lua
@@ -23,6 +23,8 @@ fights.lua
 
 # interface
 window.lua
+follow.lua
 settings.lua
+session.lua
 extras.lua
 minimap.lua

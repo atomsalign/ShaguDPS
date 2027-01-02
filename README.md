@@ -33,6 +33,16 @@ Small window, big raid? Move the mouse to the title and a hook appears. Drag it 
 - Every pet in the group gets its own bar, with its owner behind the name.
 - A ~ means the server left the pet out. The addon then estimates its threat from its damage and abilities like Growl.
 
+### Every mob on the tank
+
+![The mobs you are tanking, and the menu to pick a list](images/tanking.png)
+
+Click the left name in the title of a threat window to pick a list.
+
+- **Tanking:** the mobs on you, with the player closest to pulling each one. Red means soon.
+- **Follow:** the threat on the tank's target, for healers. Target the tank, then pick Follow. The tank needs this addon too.
+- OEVG made both for ShaguDPS 4.7.
+
 ### Fourteen new bar textures
 
 ![All fourteen textures](images/textures.png)
@@ -50,8 +60,9 @@ Small window, big raid? Move the mouse to the title and a hook appears. Drag it 
 - **Always show yourself:** number 14 in a window of 8? You get the last row, with your own place. Turn it on under Bars.
 - **Minimap button:** click to show or hide the windows, right-click for the settings. Hover for your own DPS and place.
 - **Absorbs:** count Power Word: Shield and other shields as healing. Turn it on under Data.
-- **Hide out of combat:** the windows fade 10 seconds after a fight. The minimap button brings them back.
+- **Hide out of combat:** the windows fade 10 seconds after a fight. Inside a dungeon or raid they stay, so you can read the numbers between pulls. The minimap button brings them back.
 - **Show windows where you need them:** always, or only in a group, a raid or an instance. The addon keeps counting.
+- **Relog without losing data:** Current and Overall stay for an hour after a reload, relog or disconnect.
 - **Fresh start:** let the addon offer a reset when you join a group. Saved boss fights stay.
 - **Light:** a simulated raid fight of 5 minutes with 40 players takes less than 1 MB for all numbers.
 - **Faster threat:** the list appears right after your first hit. It used to take a few seconds.
@@ -107,6 +118,7 @@ Nothing is required. On 1.12.1, these give more exact numbers than the chat log:
 ## Good to know
 
 - The first theme you see is Classic. Pick Thin Border under Windows in the settings.
+- The server sends at most 15 players for the threat list. Your own row is always in it.
 - Threat comes from the server. It only answers for elites and bosses, while you are in a group.
 - Pull aggro at 110% in melee range, at 130% from further away. The red line uses the right one for you.
 - Pet threat with a ~ is a guide, not an exact number.
@@ -115,6 +127,7 @@ Nothing is required. On 1.12.1, these give more exact numbers than the chat log:
 - On 1.14.2, CC only knows the original spells. Custom ones are missing. On 1.12.1, ClassicAPI knows them all.
 - With several shields on one player, the addon has to guess which one took the hit. Hover over a bar to see how much is an estimate.
 - Smooth bars need ClassicAPI and do nothing on 1.14.2.
+- Tanking, Follow and the saved data after a relog are new and not tested in the game yet.
 - Deaths, CC, absorbs and pets on the threat list are new and hardly tested in raids. Does something look wrong? [Open an issue](../../issues/new) with a screenshot.
 - [How it works](docs/details.md) explains every mode and number.
 
@@ -125,7 +138,7 @@ Damage, healing and threat work in game on 1.12.1 and 1.14.2. Long raids and bos
 ## Credits
 
 - [Shagu](https://github.com/shagu/ShaguDPS) created ShaguDPS.
-- [OEVG](https://octowow.st/git/OEVG/ShaguDPS) maintains the version this fork is based on, with threat, saved fights, class icons and all optional modes.
+- [OEVG](https://octowow.st/git/OEVG/ShaguDPS) maintains the version this fork is based on, with threat, saved fights, class icons, Tanking, Follow and most optional modes.
 - [Duciel](https://github.com/Duciel/ShaguDPS) wrote the Nampower support.
 - Valsha made the switches for DPS, TPS and percentages and the new title bar, came up with many of the ideas here and tested on 1.14.2.
 - [brues-code](https://github.com/brues-code/ClassicAPI) develops ClassicAPI.

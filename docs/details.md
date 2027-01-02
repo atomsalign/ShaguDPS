@@ -46,6 +46,9 @@ The segment menu reads *Current*, *Fights*, *Wipes* and *Overall*.
   slider is released. At 0, *Fights* or *Wipes* also leaves the segment menu.
 - A fight counts as a boss fight when someone in the group targeted a raid boss
   (boss classification or skull level) while it ran. Trash fights are not kept.
+- A boss that is pulled more than five seconds into another fight starts a new Current segment,
+  so the trash before it is only in Overall. Bosses whose fight begins with their adds are left
+  whole: Razorgore, Nefarian, General Rajaxx, Gothik and Kel'Thuzad.
 - The history is saved per character and survives reloads and logouts. A raid boss fight
   takes roughly 50 KB, and more with the optional modes on; the default 16 saved attempts
   use roughly 0.8 MB at that size, the maximum of 40 roughly 2 MB.
@@ -68,6 +71,13 @@ The segment menu reads *Current*, *Fights*, *Wipes* and *Overall*.
   display and temporarily suppress polling when another meter is active.
 - Old bars clear when the target dies, combat ends, you leave the group, or no reply
   arrives for three seconds.
+- The left name in the title of a threat window picks its list: *Target*, *Tanking* or *Follow*.
+  Each window remembers its choice.
+- *Tanking* needs an elite or boss of the fight as your target, because the server sends the list
+  with its answer.
+- *Follow* sends the list of the followed player to the hidden addon channel of the group, about
+  twice per second and only while somebody follows. That player sees a chat line when it starts.
+  Estimated pets are not sent.
 - Pets have their own bar. The server's number is used when it lists the pet. Otherwise the bar
   shows an estimate with a ~: 1 threat per point of damage on your target, plus the threat of
   Growl, Torment, Suffering and Intimidation. Buffs, talents and threat drops like Cower are

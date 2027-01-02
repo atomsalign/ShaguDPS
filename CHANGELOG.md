@@ -6,6 +6,28 @@ validation details for 4.5 and 4.6 are in [docs/](docs/).
 Dates reflect the first appearance of each version in this repository's Git history.
 Older entries remain undated where that history does not establish a date.
 
+## 4.7.5 — 2027-01-02
+
+New, from OEVG's 4.7. Click the left name in the title of a threat window:
+
+- *Tanking* lists the mobs on you and who is closest to pulling each one.
+- *Follow* shows the threat on another player's target. Target the tank first. Both of you need
+  this version, OEVG's 4.7 or a TWThreat with healer mode.
+- Current and Overall survive a reload, relog or disconnect of up to an hour.
+
+Changed:
+
+- *Hide Out Of Combat* skips dungeons, raids and battlegrounds. Your windows stay between pulls.
+
+Fixes from OEVG's 4.7:
+
+- Threat: the list no longer freezes when you pull up the hook. The server sends 15 players at most.
+- Bosses: pull one during trash and it gets its own segment. Needs ClassicAPI on 1.12.1.
+- Majordomo Executus: a clear counts as a kill, also when he surrenders after combat.
+- Pets: damage a pet does to itself no longer counts, like on Magmadar.
+- Healing: heals between two fights stay out of the next one.
+- Overhealing: correct from your first heal. Needs ClassicAPI 1.23.2 on 1.12.1.
+
 ## 4.7.4 — 2026-12-29
 
 - *Show Windows*: always, or only in a group, in a raid or in an instance. The addon keeps

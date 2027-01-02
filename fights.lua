@@ -44,17 +44,38 @@ local wipe, wipe_bosses, wipe_time
 -- the optional modes that were on when the fight started
 local recorded = {}
 local structured_deaths = CombatLogGetCurrentEventInfo and UnitGUID
+-- did a boss join the fight, and when to look at an enemy again to find out
+local joined
+local met = {}
+
+-- A boss that joins later than this, in seconds, was pulled during trash.
+-- Adds that are pulled with their boss are hit within two seconds of it.
+local PULL = 5
+
+-- bosses whose fight begins with their adds
+local late_bosses = {
+  [12435] = true, -- Razorgore
+  [10162] = true, -- Lord Victor Nefarius
+  [11583] = true, -- Nefarian
+  [15341] = true, -- General Rajaxx
+  [15990] = true, -- Kel'Thuzad
+  [16060] = true, -- Gothik
+}
 
 -- ClassicAPI keeps every boss of an encounter in these units until it ends
 local boss_units = C_InstanceEncounter and UnitGUID
   and { "boss1", "boss2", "boss3", "boss4", "boss5" } or {}
+
+local function HasBossRank(unit)
+  return UnitClassification(unit) == "worldboss" or UnitLevel(unit) == -1
+end
 
 local function IsBoss(unit)
   if not UnitExists(unit) or UnitIsPlayer(unit) or UnitIsFriend("player", unit) then return nil end
   -- Post-fight heals can open another parser segment while someone still
   -- targets the corpse. Only an engaged, living boss identifies a new attempt.
   if UnitIsDead(unit) or not UnitAffectingCombat(unit) then return nil end
-  return UnitClassification(unit) == "worldboss" or UnitLevel(unit) == -1
+  return HasBossRank(unit)
 end
 
 local function GroupStanding()
@@ -117,14 +138,25 @@ local function AllBeaten(list, gone)
   return any
 end
 
--- The group can leave combat just before the boss's death is reported.
-local function LateDeath()
-  if GetTime() - wipe_time <= 5 then
+-- The group can leave combat just before the boss dies or surrenders.
+local function LateKill(limit)
+  if GetTime() - wipe_time <= limit then
     wipe.kill = true
     if not fights:Get(wipe.id) then table.insert(fights.list, 1, wipe) end
     fights:Trim()
   end
   wipe = nil
+end
+
+-- Majordomo Executus leaves combat at once, but turns friendly a while later
+-- and stays for half a minute.
+local SURRENDER = 35
+local function LateSurrender()
+  if GetTime() - wipe_time > SURRENDER then return end
+  for guid, beaten in pairs(wipe_bosses) do
+    if not beaten and UnitExists(guid) and Surrendered(guid) then wipe_bosses[guid] = true end
+  end
+  if AllBeaten(wipe_bosses, true) then LateKill(SURRENDER) end
 end
 
 -- the units whose targets are checked for a boss
@@ -145,6 +177,30 @@ local function ScanForBoss()
       end
     end
   end
+end
+
+-- The first boss of a fight starts a new segment when the group was already
+-- fighting something else. The trash stays in Overall. Without creature ids
+-- there is no telling which bosses begin with their adds: those fights stay whole.
+local function Join(guid)
+  if joined then return end
+  local fight = parser.fight
+  local id = guid and UnitCreatureID and UnitCreatureID(guid)
+  if id and fight.hit and GetTime() - fight.start > PULL and not late_bosses[id] then
+    parser:SplitFight()
+  end
+  joined = true
+end
+
+parser.OnBlow = function(enemy)
+  if joined or not UnitCreatureID or (met[enemy] or 0) > GetTime() then return end
+  if not UnitExists(enemy) then
+    -- 1.14.2 only knows a unit while somebody targets it
+    met[enemy] = GetTime() + .5
+    return
+  end
+  met[enemy] = 1e9
+  if not UnitIsPlayer(enemy) and not UnitIsDead(enemy) and HasBossRank(enemy) then Join(enemy) end
 end
 
 local function Copy(t)
@@ -196,7 +252,7 @@ end
 
 -- class and pet owner of everyone in the fight, so colors and pet names
 -- still work after a reload
-local function Classes(segments)
+fights.Classes = function(segments)
   local c = {}
   for _, segment in pairs(segments) do
     for name in pairs(segment) do
@@ -234,8 +290,14 @@ parser.OnFightStart = function()
   for setting in pairs(parser.views) do
     recorded[setting] = config[setting] == 1 and parser:CanRecord(setting)
   end
-  boss, boss_dead, scanned = nil, nil, nil
-  bosses = {}
+  boss, boss_dead, scanned, joined = nil, nil, nil, nil
+  bosses, met = {}, {}
+end
+
+-- after a reload, the boss may have been in the fight for long
+parser.OnFightResume = function()
+  parser.OnFightStart()
+  joined = true
 end
 
 parser.OnFightEnd = function(duration)
@@ -267,7 +329,7 @@ parser.OnFightEnd = function(duration)
       end
     end
   end
-  fight.classes = Classes(segments)
+  fight.classes = fights.Classes(segments)
 
   parser.saved = fight
   fights.next_id = fights.next_id + 1
@@ -284,16 +346,20 @@ end
 fights:SetScript("OnUpdate", function()
   if (this.tick or 0) > GetTime() then return end
   this.tick = GetTime() + 1
+  if wipe then LateSurrender() end
   if not parser.fight.active then return end
-  ReadBosses()
   if not boss then
-    local guid
-    boss, guid = ScanForBoss()
+    local name, guid = ScanForBoss()
+    if name then Join(guid) end
+    ReadBosses()
+    boss = name
     if guid and not next(bosses) then
       bosses[guid] = false
       scanned = guid
     end
-  elseif next(bosses) then
+  else
+    ReadBosses()
+    if not next(bosses) then return end
     -- another boss can join after the first one died (C'Thun)
     if MarkBeaten() then parser:Engage() end
     boss_dead = AllBeaten(bosses, boss_dead)
@@ -329,7 +395,7 @@ fights:SetScript("OnEvent", function()
       boss_dead = AllBeaten(bosses, true)
     elseif wipe and wipe_bosses[arg8] == false then
       wipe_bosses[arg8] = true
-      if AllBeaten(wipe_bosses, true) then LateDeath() end
+      if AllBeaten(wipe_bosses, true) then LateKill(5) end
     end
   elseif event == "CHAT_MSG_COMBAT_HOSTILE_DEATH" and death_pattern and arg1 then
     local _, _, name = string.find(arg1, death_pattern)
@@ -339,7 +405,7 @@ fights:SetScript("OnEvent", function()
       boss_dead = true
       parser:Engage()
     elseif wipe and name == wipe.name and not (structured_deaths and next(wipe_bosses)) then
-      LateDeath()
+      LateKill(5)
     end
   end
 end)

@@ -11,6 +11,11 @@ if ShaguDPS_Classic then setfenv(1, ShaguDPS_Classic) end   -- 1.14.2, see Class
 -- range. Melee players pull aggro at 110% of the tank's threat, ranged ones
 -- at 130%. Only works in a party or raid, on elite and boss targets.
 --
+-- With the prefix "TWT_UDTSv4_TM" the answer goes on with
+--   "#TMTv1=creature:id:player:percent;..."
+-- one entry per mob the asking player is tanking, with the next player on its
+-- threat list. The server leaves this part out below two such mobs.
+--
 -- This is the same server API TWThreat uses. Unmatched replies can supply
 -- display data and temporarily suppress polling outside the reply guard.
 
@@ -21,6 +26,7 @@ local window = ShaguDPS.window
 
 local QUERY_PREFIX = "TWT_UDTSv4"
 local ANSWER_TAG = "TWTv4="
+local TANK_TAG = "TMTv1="
 local INTERVAL = 0.5
 local STALE_TIMEOUT = 3
 local TPS_WINDOW = 5
@@ -32,10 +38,10 @@ local guard_until, retry_at, failures = 0, 0, 0
 local target_at = 0
 local warned
 
--- Rows to ask for when the player's own row matters. Grows up to 40 while the
--- player ranks below the last row, unless a long reply arrived cut off.
-local MIN_ROWS = 10
-local rows, rows_cut = MIN_ROWS, nil
+-- The server ignores requests for more than 15 rows. A player below the last row
+-- still gets their own in its place, so 10 rows do when only that one matters.
+local MIN_ROWS, MAX_ROWS = 10, 15
+local most, asked = MAX_ROWS, 0   -- fewer after a reply that arrived cut off
 
 -- Opt-in, short measurement; no per-packet chat output or retained log.
 local measurement
@@ -64,6 +70,8 @@ local function TargetKey()
 end
 -- view 5 shows data.threat: one entry per player, rebuilt on every answer
 data.threat = {}
+data.tanking = {}         -- one entry per mob on you, for a window on Tanking
+local tanking_at, tanking_shown
 
 local threat = CreateFrame("Frame")
 ShaguDPS.threat = threat
@@ -75,6 +83,7 @@ threat.Measure = function()
 end
 
 threat.target = nil      -- name of the unit the list belongs to
+threat.followers = {}    -- group members who get this list, see follow.lua
 threat.pending = nil     -- we asked and wait for our answer
 threat.last_foreign = nil  -- last answer to a question another addon asked
 
@@ -138,9 +147,14 @@ threat.Unregister = function(self, func)
   self:Update()
 end
 
--- nothing is asked or read while neither an option nor an addon needs the data
+local function ClearTanking()
+  Wipe(data.tanking)
+  tanking_at = nil
+end
+
+-- nothing is asked or read while no option, addon or follower needs the data
 local function OwnRowNeeded()
-  return (config.threat_warning or 0) > 0 or next(listeners) ~= nil
+  return (config.threat_warning or 0) > 0 or next(listeners) ~= nil or next(threat.followers) ~= nil
 end
 
 local function Enabled()
@@ -150,12 +164,13 @@ end
 threat.Update = function(self)
   if Enabled() then return end
   Clear()
+  ClearTanking()
   RetireRequest(GetTime())
   self.last_answer, self.requested_at, self.last_foreign = nil, nil, nil
   Notify()
 end
 
-local function TPS(name, value, now)
+local function TPS(history, name, value, now)
   local h = history[name]
   local last = h and h[table.getn(h)]
   if not last or value < last.value or now - last.time >= STALE_TIMEOUT then
@@ -180,11 +195,11 @@ local function TPS(name, value, now)
   return now > start and math.max(0, (value - baseline) / (now - start)) or 0
 end
 
-local function Entry(name)
-  local entry = data.threat[name]
+local function Entry(list, name)
+  local entry = list[name]
   if not entry then
     entry = { _ctime = 1 }
-    data.threat[name] = entry
+    list[name] = entry
   end
   return entry
 end
@@ -223,31 +238,34 @@ local function ValidPayload(list)
   return true
 end
 
-local function ParseAnswer(list, now)
-  local seen, count = {}, 0
+-- Fill entries from a server list, keeping TPS samples in history. The list of a player
+-- you follow has its own two tables. Returns nil if the list is malformed.
+threat.ParseList = function(list, now, entries, history)
+  if not ValidPayload(list) then return end
+  local mine = entries == data.threat
+  local seen = {}
   local tank_threat, my_threat, my_melee = 0, nil, nil
   local me = UnitName("player")
   local group_only = config.threat_outsiders == 0
   if group_only then ReadMembers() end
-  hidden = 0
+  if mine then hidden = 0 end
 
   -- Accept decimal numeric fields, just like the reference addon. Match fields
   -- first, then validate them as TWThreat does instead of requiring integers.
   for name, tank, value, perc, melee in string.gfind(list, row_pattern) do
     value, perc = tonumber(value), tonumber(perc)
-    count = count + 1
     if tank == "1" then tank_threat = value end
 
     -- whoever has aggro stays: that threat decides when you pull
     if group_only and tank ~= "1" and not members[name] then
-      hidden = hidden + 1
+      if mine then hidden = hidden + 1 end
     else
-      local entry = Entry(name)
+      local entry = Entry(entries, name)
       entry._sum = value
       entry._perc = perc
       entry._tank = tank == "1" or nil
       entry._melee = melee == "1" or nil
-      entry._tps = TPS(name, value, now)
+      entry._tps = TPS(history, name, value, now)
       seen[name] = true
 
       if name == me then
@@ -262,7 +280,7 @@ local function ParseAnswer(list, now)
 
   -- pets the server left out, with what we saw them do to this mob
   local pet_tanks
-  local estimates = config.threat_pets == 1 and ShaguDPS.pets and ShaguDPS.pets.On()
+  local estimates = mine and config.threat_pets == 1 and ShaguDPS.pets and ShaguDPS.pets.On()
   for _, pet in pairs(estimates or {}) do
     local name = pet.label and string.gsub(pet.label, "%s%(.-%)$", "")
     if name and pet.value > 0 and not seen[name] and not seen[pet.label] then
@@ -270,38 +288,34 @@ local function ParseAnswer(list, now)
       -- the server names nobody as the tank while a pet has the mob
       local tanks = tank_threat == 0 and UnitExists("targettarget") and not UnitIsPlayer("targettarget")
         and UnitName("targettarget") == name
-      local entry = Entry(pet.label)
+      local entry = Entry(entries, pet.label)
       entry._sum = math.floor(pet.value)
       entry._tank = tanks or nil
       entry._melee = true
       entry._estimate = true
-      entry._tps = TPS(pet.label, entry._sum, now)
+      entry._tps = TPS(history, pet.label, entry._sum, now)
       seen[pet.label] = true
       if tanks then pet_tanks = entry._sum end
     end
   end
   if pet_tanks then tank_threat = pet_tanks end
-  for name, entry in pairs(data.threat) do
+  for name, entry in pairs(entries) do
     if entry._estimate and name ~= PULL and seen[name] then
       entry._perc = entry._tank and 100 or tank_threat > 0 and entry._sum / (tank_threat * 1.1) * 100 or 0
     end
   end
 
-  if not seen[me] and count >= rows and not rows_cut then
-    rows = math.min(40, rows * 2)
-  end
-
   -- drop players that left the list
-  for name in pairs(data.threat) do
+  for name in pairs(entries) do
     if not seen[name] and name ~= PULL then
-      data.threat[name] = nil
+      entries[name] = nil
       history[name] = nil
     end
   end
 
   -- where you'd pull aggro: 110% of the tank in melee range, 130% at range
   if tank_threat > 0 then
-    local pull = Entry(PULL)
+    local pull = Entry(entries, PULL)
     pull._sum = math.floor(tank_threat * (my_melee and 1.1 or 1.3))
     pull._perc = 100
     pull._pull = true
@@ -313,8 +327,37 @@ local function ParseAnswer(list, now)
       pull._minimum = math.floor(tank_threat * 1.1)
     end
   else
-    data.threat[PULL] = nil
+    entries[PULL] = nil
   end
+  return seen
+end
+
+local function AddTanked(key, mob, player, percent)
+  data.tanking[key] = { _ctime = 1, _sum = percent, _perc = percent, _mob = mob, _next = player }
+end
+
+local function ParseTanking(list, now)
+  Wipe(data.tanking)
+  tanking_at = now
+  for mob, id, player, percent in string.gfind(list, "([^:;]+):([^:;]+):([^:;]+):([^:;]+)") do
+    percent = tonumber(percent)
+    if percent then AddTanked(id, mob, player, percent) end
+  end
+end
+
+-- the server lists nothing for a single mob: take it from the target's list
+local function TankingTarget(now)
+  local me = data.threat[UnitName("player")]
+  Wipe(data.tanking)
+  tanking_at = now
+  if not me or not me._tank then return end
+  local player, percent
+  for name, entry in pairs(data.threat) do
+    if entry ~= me and not entry._pull and (not percent or entry._perc > percent) then
+      player, percent = name, entry._perc
+    end
+  end
+  if player then AddTanked("target", threat.target, player, percent) end
 end
 
 -- red glow at the screen edges, two pulses of half a second
@@ -380,16 +423,23 @@ local function WarnNearPull()
   end
 end
 
+-- does the window show a list the server sends to this player?
+local function ShowsOwnList(wconfig)
+  return wconfig and wconfig.view == 5 and wconfig.threat ~= 3
+end
+
 -- rows to ask for: the most bars a visible threat window shows. The warning
 -- and other addons need the player's own row, also without a window.
 local function RowsNeeded()
+  tanking_shown = nil
   if ShaguDPS.testMode then return end
-  local bars = OwnRowNeeded() and rows or nil
+  local bars = next(threat.followers) and MAX_ROWS or OwnRowNeeded() and MIN_ROWS or nil
   for i = 1, 10 do
     local w = window[i]
-    if w and config[i] and config[i].view == 5 and w:IsVisible() then
-      -- while the hook of the window is pulled up, it shows the whole list
-      bars = math.max(bars or 0, w.peek and not rows_cut and 40 or config[i].bars or 8)
+    if w and ShowsOwnList(config[i]) and w:IsVisible() then
+      if config[i].threat == 2 then tanking_shown = true end
+      -- while the hook of the window is pulled up, it shows all the server sends
+      bars = math.max(bars or 0, w.peek and MAX_ROWS or config[i].bars or 8)
     end
   end
   return bars
@@ -423,12 +473,23 @@ threat.GetStatus = function(self)
   return "Waiting for threat data from the server."
 end
 
+threat.GetTankingStatus = function(self)
+  if GetNumRaidMembers() == 0 and GetNumPartyMembers() == 0 then
+    return self:GetStatus()
+  elseif not TargetUsable() or not UnitAffectingCombat("target") then
+    return "Target an elite or boss you are fighting to list the mobs on you."
+  elseif tanking_at then
+    return "No other player has threat on a mob you are tanking."
+  end
+  return self:GetStatus()
+end
+
 local function Refresh()
   -- Threat packets already arrive at a bounded rate. Display them immediately
   -- instead of waiting for the regular 0.2-second window refresh timer.
   for i = 1, 10 do
     local w = window[i]
-    if w and config[i] and config[i].view == 5 then
+    if w and ShowsOwnList(config[i]) then
       w.needs_refresh = true
       if w:IsVisible() then
         w.needs_refresh = nil
@@ -456,8 +517,23 @@ local function Query(now)
   pending_key, pending_at = TargetKey(), now
   if measurement then measurement.sent = measurement.sent + 1 end
   -- hidden strangers take up rows too, so ask for that many more
-  if not rows_cut then bars = bars + hidden end
-  SendAddonMessage(QUERY_PREFIX, "limit=" .. math.min(40, bars), channel)
+  asked = math.min(most, bars + hidden)
+  SendAddonMessage(QUERY_PREFIX .. (tanking_shown and "_TM" or ""), "limit=" .. asked, channel)
+end
+
+-- a valid reply about the current target
+local function ShowReply(payload, tanked, matched, now)
+  threat.ParseList(payload, now, data.threat, history)
+  if tanked then
+    ParseTanking(tanked, now)
+  elseif matched and tanking_shown then
+    TankingTarget(now)
+  end
+  -- a reply right after a target change can still be about the old target
+  if matched or now - target_at >= REPLY_GUARD then WarnNearPull() end
+  if next(threat.followers) then ShaguDPS.follow:Relay(threat.target) end
+  Refresh()
+  Notify()
 end
 
 threat:RegisterEvent("CHAT_MSG_ADDON")
@@ -475,7 +551,12 @@ threat:SetScript("OnEvent", function()
     ExpireRequest(now)
     local payload = string.sub(arg2, start + 1)
     local cut = string.find(payload, "#", 1, true)
-    if cut then payload = string.sub(payload, 1, cut - 1) end
+    local tanked
+    if cut then
+      local _, from = string.find(payload, TANK_TAG, cut, true)
+      tanked = from and string.sub(payload, from + 1)
+      payload = string.sub(payload, 1, cut - 1)
+    end
     if measurement then
       measurement.received = measurement.received + 1
     end
@@ -487,14 +568,11 @@ threat:SetScript("OnEvent", function()
     end
     if not ValidPayload(payload) then
       if measurement then measurement.malformed = measurement.malformed + 1 end
-      if rows > MIN_ROWS then rows, rows_cut = MIN_ROWS, true end
-      for i = 1, 10 do
-        if window[i] and window[i].peek and not rows_cut then
-          -- the whole list doesn't fit in one message: ask again for the usual rows
-          rows_cut = true
-          pending_at, pending_key, threat.pending = nil, nil, nil
-          threat.tick = 0
-        end
+      if pending_at and asked > MIN_ROWS then
+        -- the list doesn't fit in one message: ask again for fewer rows
+        most = MIN_ROWS
+        pending_at, pending_key, threat.pending = nil, nil, nil
+        threat.tick = 0
       end
       return
     end
@@ -506,8 +584,9 @@ threat:SetScript("OnEvent", function()
       if measurement then measurement.ignored = measurement.ignored + 1 end
       return
     else
-      -- another addon asked; replies always belong to the player's own target
-      threat.last_foreign = now
+      -- another addon asked; replies always belong to the player's own target.
+      -- Without the tanked mobs this one still has to ask.
+      if tanked or not tanking_shown then threat.last_foreign = now end
     end
     if measurement then
       if not matched then measurement.unmatched = measurement.unmatched + 1 end
@@ -521,11 +600,7 @@ threat:SetScript("OnEvent", function()
     threat.stale = nil
     threat.target = UnitName("target")
     threat.last_answer = now
-    ParseAnswer(payload, now)
-    -- a reply right after a target change can still be about the old target
-    if matched or now - target_at >= REPLY_GUARD then WarnNearPull() end
-    Refresh()
-    Notify()
+    ShowReply(payload, tanked, matched, now)
   elseif event == "PLAYER_TARGET_CHANGED" then
     local now = GetTime()
     target_at = now
@@ -543,7 +618,7 @@ threat:SetScript("OnEvent", function()
     threat.tick = 0
     -- Replies for the previous target must not delay the new target query.
     threat.last_foreign = nil
-    rows, hidden = MIN_ROWS, 0
+    most, hidden = MAX_ROWS, 0
     Refresh()
     Notify()
     Query(now)
@@ -585,6 +660,10 @@ threat:SetScript("OnUpdate", function()
       retry_at, failures = 0, 0
       threat.last_answer, threat.requested_at, threat.pending, threat.last_foreign = nil, nil, nil, nil
     end
+  end
+  if tanking_at and now - tanking_at >= STALE_TIMEOUT then
+    cleared = cleared or next(data.tanking) ~= nil
+    ClearTanking()
   end
   threat.target = usable and UnitName("target") or nil
   local status = threat:GetStatus()

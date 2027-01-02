@@ -394,19 +394,26 @@ combat = false; poll()
 assert(calls == 6 and percent == nil, 'no percent out of combat')
 combat = true
 
--- The reply grows until it holds the player, and shrinks if it arrives cut off.
+-- The server ignores requests above 15 rows, so a full list without the player
+-- must not raise the limit, and a bigger window asks for 15.
 local function ranks(count)
   local list = 'Tank:1:9000:100:1;'
   for i = 2, count do list = list .. 'P' .. string.gsub(i, '%d', function(d) return string.char(97 + d) end) .. ':0:500:50:1;' end
   return list
 end
 assert(sent[table.getn(sent)][2] == 'limit=10')
-poll(ranks(10)); poll(ranks(20))
-assert(sent[table.getn(sent)][2] == 'limit=20')
-poll(ranks(30) .. 'Tester:0:400:40:1;')
-assert(sent[table.getn(sent)][2] == 'limit=40' and percent == 40)
-poll(ranks(25) .. 'Pcut:0:5')
-now = now + 2; poll(); now = now + 2; poll(ranks(10)); poll()
+poll(ranks(10)); poll(ranks(10)); poll(ranks(10))
+assert(sent[table.getn(sent)][2] == 'limit=10')
+poll(ranks(9) .. 'Tester:0:400:40:1;')
+assert(sent[table.getn(sent)][2] == 'limit=10' and percent == 40)
+ShaguDPS.config[1].bars, visible = 20, true
+poll(ranks(15)); poll(ranks(15))
+assert(sent[table.getn(sent)][2] == 'limit=15' and data.threat.Pbf, 'a big window shows 15 rows')
+-- cut off on the way: fewer rows until the next target
+poll(ranks(15) .. 'Pcut:0:5'); poll(ranks(10))
+assert(sent[table.getn(sent)][2] == 'limit=10')
+ShaguDPS.config[1].bars, visible = 8, false
+poll(ranks(10)); poll()
 assert(sent[table.getn(sent)][2] == 'limit=10')
 threat:Unregister(listener)
 assert(percent == nil and not next(data.threat))

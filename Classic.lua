@@ -100,6 +100,13 @@ Define("UnitName", function(unit)
   end
 end)
 
+-- "Creature-0-4395-409-1234-11502-00D1A2B3": the id is the number before the last
+Fallback("UnitCreatureID", function(unit)
+  local guid = IsGUID(unit) and unit or UnitGUID(unit)
+  local _, _, id = string.find(guid or "", "^%a+%-.*%-(%d+)%-%x+$")
+  return id and string.sub(guid, 1, 7) ~= "Player-" and tonumber(id) or nil
+end)
+
 -------------------------------------------------------------------------------
 -- pet, guardian and totem owners
 -------------------------------------------------------------------------------

@@ -73,12 +73,12 @@ local function Allowed()
   return true
 end
 
--- reasons to stay: a fight, test bars, open settings, or the mouse on a window
+-- reasons to stay: a fight, a dungeon or raid, test bars, open settings, or the mouse on a window
 local function Needed(now)
   if config.visible ~= 1 or held or ShaguDPS.testMode or settings:IsShown() then return true end
   if outside then
     if now - outside < WAIT then return true end
-  elseif config.hide_combat ~= 1 or now - (quiet or now) < WAIT then
+  elseif config.hide_combat ~= 1 or InInstance() or now - (quiet or now) < WAIT then
     return true
   end
   local over
@@ -149,7 +149,8 @@ extras:SetScript("OnUpdate", function()
     ShowAgain()
     return
   end
-  quiet = quiet or now
+  -- between two pulls you want to read the numbers, so the wait starts outside
+  if not quiet or config.hide_combat == 1 and InInstance() then quiet = now end
   if Needed(now) then
     ShowAgain()
   elseif not window.away and not fading then
